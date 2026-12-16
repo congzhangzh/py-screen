@@ -56,7 +56,7 @@ def rules() -> list[str]:
         f'To tell other agents something: `{agents} to <name>` (or `--group <product>`, or `--all`: every agent but you) gives each one\'s address; send it with SendMessage, which waits while one is busy. One that is not running: `{agents} hold <name> "<text>"`, and it gets it when it names its window. Never type a message into a window.',
         f'`{pys} capture <wid>` reads a window. Type into one only with the user\'s word and only when it is idle: the text first, then Enter on its own (`{pys} send --enter <wid> ""`).',
         f"Never `{pys} kill`, prefix Q, or a pkill that could match pys: they end every window, the user's and other agents' too.",
-        "The pys-drive skill has the details; pys-restore brings windows back after pys died.",
+        "The pys-drive skill has the details; pys-restore brings windows back after pys died; pys-attach moves a claude started outside pys into a window.",
     ]
 
 

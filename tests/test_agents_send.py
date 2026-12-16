@@ -118,3 +118,52 @@ def test_the_sender_is_named_by_pys(monkeypatch):
     assert listing.sender() == "window 4"
     monkeypatch.delenv("PYS_WINDOW")
     assert listing.sender() == "a process outside pys"
+
+
+def test_the_next_generation_gets_what_was_held(tmp_path, monkeypatch):
+    """2026-12-16: 44 messages waited for members that had handed over to their next one."""
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    for n in ("a-po-g2", "a-po-g9", "a-po-g10", "a-po-g12", "a-rel-g1", "b-a-po-g1", "po"):
+        mail.hold(n, f"for {n}", "s")
+    assert mail.earlier("A-po-g11") == ["a-po-g2", "a-po-g9", "a-po-g10"]     # by number
+    assert mail.earlier("po") == [] and mail.earlier("free") == []
+    got = mail.take_all("a-po-g11", running={"a-po-g9"})      # g9 still runs: its own stays
+    assert [(n, [m["text"] for m in ms]) for n, ms in got] == [
+        ("a-po-g2", ["for a-po-g2"]), ("a-po-g10", ["for a-po-g10"])]
+    assert mail.waiting() == ["a-po-g12", "a-po-g9", "a-rel-g1", "b-a-po-g1", "po"]
+    read = json.loads((tmp_path / "pys-mail/a-po-g2.read.jsonl").read_text(encoding="utf-8"))
+    assert read["by"] == "a-po-g11" and read["read"]
+    assert "a-po-g11 gets them as its successor" in mail.show(*got[0], "a-po-g11")
+    for bad in ("x.read", "x.cancelled"):                     # the names of its own files
+        with pytest.raises(ValueError):
+            mail.hold(bad, "t", "s")
+
+
+def test_held_lists_and_unhold_cancels(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    monkeypatch.setattr(listing, "sender", lambda: "pys-po-g1")
+    assert listing.main(["held"]) == 0 and "nothing is held" in capsys.readouterr().out
+    mail.hold("a-po-g1", "one", "x-g1")
+    mail.hold("a-po-g1", "two", "y-g1")
+    listing.main(["held"])
+    out = capsys.readouterr().out
+    assert "a-po-g1" in out and "x-g1, y-g1" in out and "one" not in out
+    listing.main(["held", "A-PO-g1"])
+    assert "from y-g1] two" in capsys.readouterr().out
+    listing.main(["held", "--json"])
+    assert json.loads(capsys.readouterr().out)[0]["count"] == 2     # looking takes nothing
+    assert listing.main(["unhold", "a-po-g1", "nobody-g1", "../x"]) == 1
+    out = capsys.readouterr().out
+    assert "a-po-g1: 2 cancelled" in out and "nobody-g1: 0 cancelled" in out
+    assert mail.waiting() == [] and mail.take("a-po-g1") == []
+    kept = (tmp_path / "pys-mail/a-po-g1.cancelled.jsonl").read_text(encoding="utf-8")
+    assert kept.count('"by": "pys-po-g1"') == 2
+
+
+def test_hold_says_when_it_could_wait_for_ever():
+    hint = listing.hold_hint
+    assert "SendMessage to product-a-07" in hint("product-a-po-g1", LIVE)        # runs now
+    assert "product-a-rel-g1 runs now" in hint("product-a-rel-g0", LIVE)         # its successor
+    assert "its member name is product-a-po-g1" in hint("product-a-07", LIVE)    # a session
+    assert "not a member name" in hint("po", LIVE)
+    assert hint("product-a-po-g2", LIVE) is None and hint("new-po-g1", LIVE) is None

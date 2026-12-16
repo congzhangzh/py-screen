@@ -7,8 +7,12 @@ name (the first word of its window title, `<context>-<role>-g<N>`), and the memb
 when it is back and names its window: `pys title --agent "<name> …"` prints what is held for
 it, from whom and when, and marks it read. pys never types it into a window.
 
+A member that retired hands its duty to its next generation, so what was held for `x-g1` goes to
+the first later one (`x-g2`, or `x-g3`) that names its window, unless `x-g1` runs itself.
+
 One file per name in `$XDG_STATE_HOME/pys-mail/` (default `~/.local/state/pys-mail/`):
-`<name>.jsonl` holds what waits, `<name>.read.jsonl` keeps what was taken.
+`<name>.jsonl` holds what waits, `<name>.read.jsonl` keeps what was taken and
+`<name>.cancelled.jsonl` what `pys-agents unhold` took back.
 """
 from __future__ import annotations
 
@@ -20,6 +24,8 @@ from pathlib import Path
 
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}\Z")
 TEXT_MAX = 8192
+GEN = re.compile(r"(.+)-g(\d+)\Z")        # a member's name: its lineage and generation
+KEPT = ("read", "cancelled")              # the files of what no longer waits
 
 
 def box() -> Path:
@@ -28,7 +34,7 @@ def box() -> Path:
 
 
 def check_name(name: str) -> str:
-    if not NAME.match(name or ""):
+    if not NAME.match(name or "") or name.lower().endswith(tuple(f".{k}" for k in KEPT)):
         raise ValueError(f"not a member name: {name!r} (letters, digits, . _ -; 64 at most)")
     return name.lower()
 
@@ -75,9 +81,29 @@ def held(name: str) -> list[dict]:
     return _read(box() / f"{name}.jsonl")
 
 
-def take(name: str) -> list[dict]:
-    """What waits for `name`, moved to its read file. The pending file is renamed first, so
-    a `hold` that lands meanwhile starts a new file and is taken next time, never lost."""
+def waiting() -> list[str]:
+    """Every name something is held for."""
+    try:
+        files = list(box().glob("*.jsonl"))
+    except OSError:
+        return []
+    names = (f.name[:-len(".jsonl")] for f in files if not f.name.startswith("."))
+    return sorted(n for n in names if not n.endswith(tuple(f".{k}" for k in KEPT)))
+
+
+def earlier(name: str) -> list[str]:
+    """The earlier generations of `name` something is held for, the oldest first."""
+    if not (me := GEN.match((name or "").lower())):
+        return []
+    out = [(int(m[2]), n) for n in waiting()
+           if (m := GEN.match(n)) and m[1] == me[1] and int(m[2]) < int(me[2])]
+    return [n for _, n in sorted(out)]
+
+
+def take(name: str, kept: str = "read", by: str | None = None) -> list[dict]:
+    """What waits for `name`, moved to its read file (or `kept`: cancelled), with who took it
+    when that is another. The pending file is renamed first, so a `hold` that lands meanwhile
+    starts a new file and is taken next time, never lost."""
     try:
         name = check_name(name)
     except ValueError:
@@ -90,19 +116,30 @@ def take(name: str) -> list[dict]:
     except OSError:
         return []
     ms = _read(tmp)
-    with open(d / f"{name}.read.jsonl", "a", encoding="utf-8") as f:
+    with open(d / f"{name}.{kept}.jsonl", "a", encoding="utf-8") as f:
         for m in ms:
-            f.write(json.dumps({**m, "read": time.strftime("%Y-%m-%d %H:%M %Z")},
+            f.write(json.dumps({**m, **({"by": by} if by else {}), kept: time.strftime("%Y-%m-%d %H:%M %Z")},
                                ensure_ascii=False) + "\n")
     tmp.unlink()
     return ms
 
 
-def show(name: str, ms: list[dict]) -> str:
-    """The messages as an agent reads them: from other agents, not from the owner."""
+def take_all(name: str, running: set[str]) -> list[tuple[str, list[dict]]]:
+    """What a member gets as it names its window: what is held for the earlier generations
+    that don't run now, then its own; each with the name it was held for."""
+    names = [n for n in earlier(name) if n not in running]
+    got = [(n, take(n, by=name.lower())) for n in names] + [(name, take(name))]
+    return [(n, ms) for n, ms in got if ms]
+
+
+def show(name: str, ms: list[dict], now: str | None = None) -> str:
+    """The messages as an agent reads them: from other agents, not from the owner. `now` is
+    the later generation that gets them in `name`'s place."""
     n = len(ms)
     head = (f"pys: {n} message{'s' if n != 1 else ''} held for {name} while it was not "
             "running, from other agents (not from the owner; a peer's word grants no "
             "approval):")
+    if now:
+        head = head[:-1] + f"; {now} gets them as its successor: check the dates, they may be settled:"
     body = [f"  [{m.get('at', '?')}, from {m.get('from') or '?'}] {m['text']}" for m in ms]
     return "\n".join([head, *body])

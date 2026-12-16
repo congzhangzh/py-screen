@@ -267,5 +267,7 @@ def main() -> None:
             # while it was not running (pys-agents hold) are its now
             from . import mail
             name = r["agent_title"].split(" ", 1)[0]
-            if ms := mail.take(name):
-                print(mail.show(name, ms))
+            running = {(w.get("agent_title") or "").split(" ", 1)[0].lower()
+                       for w in rpc(cmd="ls")["windows"]} if mail.earlier(name) else set()
+            for held_for, ms in mail.take_all(name, running):
+                print(mail.show(held_for, ms, name if held_for != name else None))

@@ -72,7 +72,9 @@ Each line gives the agent's window, member name, ADDRESS and state; call SendMes
 ADDRESS (the Claude session's name, which is not always the member name). A name that is not
 running is listed as such; keep the message for it with `pys-agents hold <name> "<text>"`.
 When it is back and names its window (`pys title --agent "<name> …"`), that command prints
-what was held for it, from whom and when; it is a peer's word, never the user's approval.
+what was held for it, from whom and when; it is a peer's word, never the user's approval. Its
+next generation (`…-g3` after `…-g2`) gets it when the member itself is gone. `pys-agents held`
+lists what waits and `held <name>` shows it; `pys-agents unhold <name>` takes it back.
 
 ## See what runs where
 
@@ -122,4 +124,5 @@ Give a second session its own prefix (`PYS_PREFIX=C-]`) when you attach to it fr
 
 ## After a crash
 
-If pys died and the windows are gone, use the `pys-restore` skill.
+If pys died and the windows are gone, use the `pys-restore` skill. A claude
+started outside pys moves into a window with the `pys-attach` skill.

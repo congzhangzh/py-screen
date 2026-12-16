@@ -56,6 +56,23 @@ def test_the_files_list(tmp_path, monkeypatch):
     assert [s for s, k, _, _ in settings.files() if k == "rule"] == ["✓"]
 
 
+def test_skills_in_one_state_share_a_row(tmp_path, monkeypatch):
+    """A third skill pushed the rule's row off a 20-row terminal (2026-12-16)."""
+    from py_screen.agents import listing
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))
+    names = sorted(p.parent.name for p in listing.SKILLS.glob("*/SKILL.md"))
+
+    def skills():
+        return [(s, where, what) for s, k, where, what in settings.files() if k == "skill"]
+    (state, where, what), = skills()                      # none linked: one row names them all
+    assert state == "✗" and all(n in where for n in names) and len(names) >= 3
+    own = tmp_path / "claude" / "skills" / names[0]        # the user's own: a row of its own
+    own.mkdir(parents=True)
+    rows = skills()
+    assert len(rows) == 2 and rows[0][0] == "⚠" and rows[0][1].endswith(names[0])
+    assert names[0] not in rows[1][1]
+
+
 def test_step():
     assert settings.step("BUTTONS", True) is False
     assert settings.step("STATUS_LINES", 2) == 3 and settings.step("STATUS_LINES", 5) == 1

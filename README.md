@@ -457,7 +457,7 @@ pys setup --yes    # do it; running it again is safe
 1. a config: the sample when you have none, with `ON_CHANGE` snapshots on (`pys-sessions
    save`, below); a config of your own is kept, a copy first, and `ON_CHANGE` is added only
    when it has none;
-2. the skills `pys-drive` and `pys-restore`, linked into Claude Code's `skills` folder;
+2. the skills `pys-drive`, `pys-restore` and `pys-attach`, linked into Claude Code's `skills` folder;
 3. a rule, `rules/pys.md` in Claude Code's folder: how to work in a pys window (name it,
    look before you type, never `pys kill`), a file you can read, loaded by every session (a
    skill is read only when a task calls for it). Running setup again brings it up to date;
@@ -537,7 +537,24 @@ a window, where it would read as the user's words and land in what they were typ
 member that is not running, `pys-agents hold <name> "<text>"` keeps it (in
 `~/.local/state/pys-mail/`, read messages kept beside it). The member gets it when it is back
 and names its window with `pys title --agent "<name> …"`: that command prints each held
-message with its sender (named by pys from the sender's window) and when.
+message with its sender (named by pys from the sender's window) and when. When the member
+retired, its next generation gets it (`product-a-po-g2` what was held for `product-a-po-g1`),
+marked as such. `pys-agents held` lists what waits, for whom and since when, `held <name>` shows
+it, and `pys-agents unhold <name>` cancels it (kept in a file beside). `hold` says so when the
+member runs now, or when the name is no member's and could wait for ever.
+
+**`pys-agents attach`**: you started Claude Code in a plain terminal and want it in pys. Ask that
+claude to "attach to pys" (the `pys-attach` skill), or run it yourself with its pid or name:
+
+```
+$ pys-agents attach
+window 12 waits for this session. Type /exit in the claude's own terminal (or close it) and the session goes on in window 12; `pys attach` shows it.
+```
+
+A running program can't change its terminal, but its session can go on elsewhere: the window
+waits until the old claude ended (two on one session would both write to it), then runs
+`claude <its flags> --resume <id>` in its folder. pys never ends the old one itself, and
+Ctrl-C in the window leaves it where it is.
 
 **`pys-sessions`**: keep what every window is, and open it all again after pys died (a
 kill, a crash, a reboot):
@@ -569,6 +586,7 @@ a `uvx` run lives in uv's cache, which `uv cache clean` empties.
   when it is idle (text, then Enter on its own: an Enter inside a paste is a new line), never
   `pys kill`, test pys on a second server.
 - `pys-restore`: bring the windows back after pys died, step by step, showing the plan first.
+- `pys-attach`: move a claude that was started outside pys into a window, with its conversation.
 
 Both commands read Claude Code's own files (`~/.claude/sessions/<pid>.json`, the transcripts
 under `~/.claude/projects/`; `CLAUDE_CONFIG_DIR` moves them). Those are not a documented

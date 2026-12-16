@@ -123,16 +123,23 @@ def files() -> list[tuple[str, str, str, str]]:
               "written by this panel" if f.name == FILE else "a drop-in of yours")
         out.append(("✓", "drop-in", home(str(f)), by))
     dest = claude.home() / "skills"
+    # the skills in one state share a row, so another skill never pushes the rows below it
+    # off a short terminal: (state, what it is, the folder a link leads to) → names
+    same: dict[tuple[str, str, str], list[str]] = {}
     for name in sorted(q.parent.name for q in listing.SKILLS.glob("*/SKILL.md")):
         link, src = dest / name, listing.SKILLS / name
         if listing.is_link(link) and os.path.realpath(link) == os.path.realpath(src):
-            out.append(("✓", "skill", f"{home(str(link))} → {home(str(src))}", "linked by pys setup"))
+            key = ("✓", "linked by pys setup", str(src.parent))
         elif other := listing.pys_skill_target(link, name):
-            out.append(("⚠", "skill", f"{home(str(link))} → {home(other)}", "another pys install's"))
+            key = ("⚠", "another pys install's", os.path.dirname(other))
         elif link.exists():
-            out.append(("⚠", "skill", home(str(link)), "yours, not pys's: left as it is"))
+            key = ("⚠", "yours, not pys's: left as it is", "")
         else:
-            out.append(("✗", "skill", home(str(link)), "not linked: pys setup links it"))
+            key = ("✗", "not linked: pys setup links it", "")
+        same.setdefault(key, []).append(name)
+    for (state, what, to), names in same.items():
+        last = names[0] if len(names) == 1 else "{" + ",".join(names) + "}"
+        out.append((state, "skill", home(str(dest / last)) + (f" → {home(to)}" if to else ""), what))
     from .agents import instructions
     rp, rule = instructions.rule_path(), instructions.rule_state()
     out.append({"ok": ("✓", "rule", home(str(rp)), "written by pys setup; every session reads it"),

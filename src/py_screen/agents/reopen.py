@@ -91,8 +91,12 @@ def main(argv: list[str] | None = None) -> int:
     for line in notes(w, snapdir):
         print(line)
     sys.stdout.flush()
-    cmd = agent_argv(w)
-    extra = (w.get("agent") or {}).get("env") or {}   # SESSIONS_KEEP_ENV: for the agent only
+    # SESSIONS_KEEP_ENV: for the agent only
+    return run(agent_argv(w), (w.get("agent") or {}).get("env") or {})
+
+
+def run(cmd: list[str] | None, extra: dict[str, str]) -> int:
+    """The agent (with `extra` in its environment), then the user's shell in its place."""
     shell = platform.default_shell()
     if os.name == "posix":
         if cmd:

@@ -21,9 +21,9 @@ PROC = Path("/proc")
 USE_PROC = (PROC / "self" / "stat").exists()     # Linux; elsewhere psutil
 
 
-def pys(*args: str, check: bool = True) -> str:
+def pys(*args: str, check: bool = True, env: dict[str, str] | None = None) -> str:
     r = subprocess.run([*PYS, *args], capture_output=True, text=True, encoding="utf-8",
-                       errors="replace", timeout=30)
+                       errors="replace", timeout=30, env=env)
     if check and r.returncode:
         raise RuntimeError(f"pys {' '.join(args)}: {r.stderr.strip() or r.returncode}")
     return r.stdout

@@ -5,7 +5,7 @@ tool or the bundle. A dry run by default (what it would do); --yes does it.
      change of the windows (and a kill) leaves a snapshot to restore from, in a file of its
      own, config.d/50-pys-setup.py, and only when your config has no ON_CHANGE yet. Your
      config.py is never edited
-  2. the agent skills (pys-drive, pys-restore) linked into Claude Code's skills folder
+  2. the agent skills (pys-drive, pys-restore, pys-attach) linked into Claude Code's skills folder
   3. a rule, Claude Code's rules/pys.md: how to work in a pys window, a file you can read,
      which every session loads (a session reads a skill only when a task calls for it);
      brought up to date by running setup again, never written over when it is not pys's
@@ -74,7 +74,7 @@ def step_skills(do: bool) -> str:
         if all(listing.is_link(dest / n) and
                os.path.realpath(dest / n) == os.path.realpath(listing.SKILLS / n) for n in names):
             return f"skills: {' and '.join(names)} are linked into {dest} already"
-        return f"skills: link pys-drive and pys-restore into {dest}"
+        return f"skills: link pys-drive, pys-restore and pys-attach into {dest}"
     listing.cmd_skills(type("A", (), {"install": True, "dir": str(dest)})())
     return f"skills: done (above) in {dest}"
 

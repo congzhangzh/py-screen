@@ -21,7 +21,15 @@
                                       as not running
   pys-agents hold NAME TEXT           keep TEXT for a member that is not running; it gets
                                       it when it is back and names its window
-                                      (pys title --agent "NAME ...")
+                                      (pys title --agent "NAME ..."), or its next
+                                      generation does (x-g2 for x-g1)
+  pys-agents held [NAME] [--json]     what is held, for whom and since when; with a NAME
+                                      its messages in full. It takes nothing
+  pys-agents unhold NAME...           cancel what is held for NAME (kept in a file)
+  pys-agents attach [WHO] [--group G] bring a claude that runs outside pys into a window:
+                                      the window waits until it ends (/exit there), then
+                                      resumes its session. WHO: a pid, a session name or
+                                      id; default the claude this runs under
   pys-agents skills [--install [--dir DIR]]
                                       the agent skills that come with pys; --install links
                                       them into DIR (default ~/.claude/skills)
@@ -254,9 +262,79 @@ def cmd_hold(a) -> int:
     except (ValueError, OSError) as e:
         print(f"pys-agents hold: {e}", file=sys.stderr)
         return 1
-    print(f"held for {a.name.lower()} from {m['from']}: it gets it when it names its window "
-          f"(pys title --agent \"{a.name.lower()} ...\")")
+    name = a.name.lower()
+    print(f"held for {name} from {m['from']}: it gets it when it names its window "
+          f"(pys title --agent \"{name} ...\")")
+    if hint := hold_hint(name, agents()):
+        print(hint, file=sys.stderr)
     return 0
+
+
+def hold_hint(name: str, live: list[dict]) -> str | None:
+    """What to say when a message may wait for ever, or needn't wait: a session's name is not
+    the member's, the member or its next generation runs now, or the name is no member's."""
+    rows = [(r["member"].lower(), r) for r in recipients([], None, True, live, None)[0] if r["member"]]
+    me = mail.GEN.match(name)
+    for m, r in rows:
+        g = mail.GEN.match(m)
+        later = me and g and g[1] == me[1] and int(g[2]) > int(me[2])
+        if m == name or later:
+            return (f"note: {m} runs now, in window {r['window']}: send it there at once, "
+                    f"SendMessage to {r['address']} (pys-agents unhold {name} takes this one back)")
+    for m, r in rows:
+        if (r["address"] or "").lower() == name:
+            return (f"note: {name} is a Claude session's name; its member name is {m}: "
+                    f"SendMessage to {r['address']}, or hold it for {m}")
+    if not me:
+        return (f"note: {name} is not a member name (<context>-<role>-g<N>): it waits until a "
+                "window's agent title starts with exactly that word")
+    return None
+
+
+def cmd_held(a) -> int:
+    if a.name:
+        try:
+            ms = mail.held(mail.check_name(a.name))
+        except ValueError as e:
+            print(f"pys-agents held: {e}", file=sys.stderr)
+            return 1
+        if a.json:
+            print(json.dumps({"name": a.name.lower(), "messages": ms}, indent=1, ensure_ascii=False))
+        else:
+            print(mail.show(a.name.lower(), ms) if ms else f"nothing is held for {a.name.lower()}")
+        return 0
+    rows = [(n, ms) for n in mail.waiting() if (ms := mail.held(n))]
+    if a.json:
+        print(json.dumps([{"name": n, "count": len(ms), "since": ms[0].get("at"),
+                           "from": sorted({m.get("from") or "?" for m in ms})} for n, ms in rows],
+                         indent=1, ensure_ascii=False))
+    elif not rows:
+        print("nothing is held")
+    else:
+        table(("FOR", "N", "SINCE", "FROM"), [
+            (n, str(len(ms)), ms[0].get("at") or "?",
+             ", ".join(dict.fromkeys(m.get("from") or "?" for m in ms))) for n, ms in rows])
+        print("pys-agents held NAME shows them, unhold NAME cancels them")
+    return 0
+
+
+def cmd_unhold(a) -> int:
+    bad = 0
+    for n in a.names:
+        try:
+            ms = mail.take(mail.check_name(n), kept="cancelled", by=sender())
+        except (ValueError, OSError) as e:
+            print(f"pys-agents unhold: {e}", file=sys.stderr)
+            bad = 1
+            continue
+        print(f"{n.lower()}: {len(ms)} cancelled" + (
+            f", kept in {mail.box() / (n.lower() + '.cancelled.jsonl')}" if ms else ""))
+    return bad
+
+
+def cmd_attach(a) -> int:
+    from . import attach
+    return attach.cmd_attach(a)
 
 
 def cmd_where(a) -> int:
@@ -417,6 +495,18 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("name")
     p.add_argument("text")
     p.set_defaults(f=cmd_hold)
+    p = sp.add_parser("held", help="the messages held: for whom, since when, from whom")
+    p.add_argument("name", nargs="?", help="show this member's messages in full")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(f=cmd_held)
+    p = sp.add_parser("unhold", help="cancel the messages held for a name")
+    p.add_argument("names", nargs="+", metavar="NAME")
+    p.set_defaults(f=cmd_unhold)
+    p = sp.add_parser("attach", help="bring a claude that runs outside pys into a pys window")
+    p.add_argument("who", nargs="?", metavar="WHO",
+                   help="its pid, session name or session id (default: the claude this runs under)")
+    p.add_argument("--group", help="the product group of its window")
+    p.set_defaults(f=cmd_attach)
     p = sp.add_parser("skills", help="the agent skills that come with pys")
     p.add_argument("--install", action="store_true")
     p.add_argument("--dir", default="~/.claude/skills")

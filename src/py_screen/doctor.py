@@ -140,11 +140,11 @@ def cmd_check() -> int:
     from .agents import attn, claude, instructions   # Claude Code's folder, the hooks' marks
     home = claude.home()
     if home.is_dir():
-        missing = [n for n in ("pys-drive", "pys-restore") if not (home / "skills" / n).exists()]
+        missing = [n for n in ("pys-drive", "pys-restore", "pys-attach") if not (home / "skills" / n).exists()]
         if missing:
             r.note(f"Claude Code is here but not the skills {', '.join(missing)}: `pys setup`")
         else:
-            r.ok("agent skills pys-drive and pys-restore are installed")
+            r.ok("agent skills pys-drive, pys-restore and pys-attach are installed")
         try:
             hooks = json.loads((home / "settings.json").read_text(encoding="utf-8"))["hooks"]
             hooked = instructions.MARK in json.dumps(hooks.get("SessionStart", []))
