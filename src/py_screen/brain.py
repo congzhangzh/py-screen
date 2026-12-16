@@ -63,6 +63,7 @@ CHANGE_DELAY = 2.0               # seconds from a window change to the server re
 EXIT_GUARD = 1.0
 EXIT_GUARD_GAP = 0.4
 EXIT_GUARD_MAX = 3.0
+LATE_SHOWN = 3.0       # seconds the status line says that a late Ctrl-D was dropped (client.LateEOF)
 # OSC 9;4 states by how much they want you, for the one progress a client's terminal shows:
 # error (2) > paused (4) > normal (1) > indeterminate (3).
 PROGRESS_RANK = {2: 3, 4: 2, 1: 1, 3: 0}
@@ -303,6 +304,8 @@ class Client:
     seen: float = 0.0             # when it last attached, resized or typed
     copy_wid: int | None = None   # the window this client's copy mode is on
     progress: tuple[int, int] | None = None   # the OSC 9;4 last sent to its terminal
+    late: int = 0                 # Ctrl-Ds its client dropped (client.LateEOF), and until
+    late_until: float = 0.0       # when its status line says so
 
 
 class Brain:
@@ -1217,6 +1220,10 @@ class Brain:
         if c and c.mode == "resize":
             return "\x1b[0;30;46m" + fit(" resize: h/l width, j/k height, = equal, "
                                          "other key ends", cols) + "\x1b[0m"
+        if c and time.monotonic() < c.late_until:
+            return "\x1b[0;30;43m" + fit(
+                f" Ctrl-D ×{c.late} not sent: this terminal had just come to the front; "
+                "press it again if you mean this window ", cols) + "\x1b[0m"
         if g := self.guard:
             held = f"{g['held']} key{'s' if g['held'] != 1 else ''} held, " if g["held"] else ""
             if g.get("failed"):
@@ -1807,6 +1814,8 @@ class Brain:
                     self.activate(c)
                     self.use()
                     self.schedule_render()
+                elif body.get("op") == "late_eof":  # type: ignore[union-attr]
+                    self.late_eof(c, int(body.get("n", 1)))  # type: ignore[union-attr]
         except (asyncio.IncompleteReadError, ConnectionError):
             pass
         finally:
@@ -1816,6 +1825,23 @@ class Brain:
                     self.home = c.view
                 self.follow_latest()
             wr.close()
+
+    def late_eof(self, c: Client, n: int) -> None:
+        """The client dropped Ctrl-Ds that came as its terminal got the focus (client.LateEOF)."""
+        now = time.monotonic()
+        if now >= c.late_until:
+            c.late = 0
+            log(f"Ctrl-D dropped: the terminal had just got the focus (window {c.view.layout.focus.wid})")
+        c.late += n
+        c.late_until = now + LATE_SHOWN
+        self.status_dirty = True
+        self.schedule_render()
+        asyncio.get_running_loop().call_later(LATE_SHOWN + 0.05, self.late_check)
+
+    def late_check(self) -> None:
+        self.status_dirty = True
+        if self.clients:
+            self.schedule_render()
 
     def send_keys(self, data: bytes) -> None:
         if data and self.current is not None:

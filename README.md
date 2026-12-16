@@ -165,6 +165,12 @@ set), so the two don't fight. Override with `PREFIX` in the config or `PYS_PREFI
 | `a` | send a literal prefix |
 | `d` · `C-l` · `R` · `Q` | detach · redraw · reload the brain · quit everything |
 
+**A Ctrl-D too many.** Ctrl-D in another terminal tab ends its program, its shell and then the
+tab, and your terminal shows the next tab: if that is pys, one press too many (or a key held
+down) used to end the agent in front of you. pys asks the terminal to report when it gets the
+focus and drops a Ctrl-D that comes within a second of that; the status line says so, and
+pressing it again works as always. (The terminal must report its focus, as most do.)
+
 Without the prefix: `Alt-0`…`Alt-9` select, `F2` opens the list, **`Alt-Tab` /
 `Alt-Shift-Tab`** go to the next / previous window. Desktops usually keep Alt-Tab for
 themselves (GNOME: `org.gnome.desktop.wm.keybindings switch-applications`), so it reaches
