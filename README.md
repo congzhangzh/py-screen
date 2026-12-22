@@ -690,9 +690,14 @@ and must pass:
   recorded run's (`release/bench_gate.py`, against `bench/results/parse-*.json`);
 - each wheel, built by cibuildwheel from the sdist, installed and smoke-tested on the vterm
   engine on its own system: Linux x86_64 and aarch64 (manylinux), macOS arm64 and x86_64,
-  Windows x86_64 and ARM64;
+  Windows x86_64 and ARM64; the Linux riscv64 wheel is built and smoke-tested under
+  emulation (QEMU);
 - a ready-to-use bundle per system (below), built from that wheel, unpacked into another
-  folder and smoke-tested there with no uv or Python on `PATH`.
+  folder and smoke-tested there with no uv or Python on `PATH` (none for riscv64 yet).
+
+GitHub sometimes has no Mac to give. A release then goes out without it, says in its notes what
+is missing, and the next one brings it (`release/gate.py`); a test that ran and failed always
+stops the release. On riscv64, installing needs a C compiler: psutil has no wheel for it.
 
 Install with [uv](https://docs.astral.sh/uv/), which fetches Python 3.14 if needed and picks
 the wheel for your system:

@@ -6,6 +6,8 @@ name: ci
 #                 the RPC smoke test (the suite's pty harness is POSIX-only)
 #   sanitize      the _vterm extension built with ASan + UBSan, a differential fuzz run
 #   bench         vterm's lead over pyte, on this runner, against the newest recorded run
+#   gate          release/gate.py: every job passed. A Mac may be missing (GitHub had no
+#                 machine), but one that ran and failed is a failure like any other
 on:
   push:
     branches: ['**'] # not tags: a tag runs these through release.yml
@@ -20,6 +22,7 @@ on:
 
 permissions:
   contents: read
+  actions: read # the gate reads this run's jobs
 
 jobs:
   test:
@@ -28,6 +31,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest, windows-11-arm]
     runs-on: ${{ matrix.os }}
+    continue-on-error: ${{ startsWith(matrix.os, 'macos') }} # the gate judges it
     timeout-minutes: 20
     defaults:
       run:
@@ -85,3 +89,17 @@ jobs:
         run: |
           uv run python bench/parse_speed.py --json | tee "$RUNNER_TEMP/run.json"
           python3 release/bench_gate.py "$RUNNER_TEMP/run.json"
+
+  gate:
+    needs: [test, sanitize, bench]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          sparse-checkout: release
+      - run: python3 release/gate.py test sanitize bench
+        env:
+          GH_TOKEN: ${{ github.token }}

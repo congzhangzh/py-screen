@@ -1,3 +1,5 @@
 # The sdist carries libvterm's sources and licence, so a wheel builds from it alone.
 graft deps/libvterm
 include deps/README.md
+# the wheel builder tests each emulated wheel with it, inside its container
+include release/smoke.py

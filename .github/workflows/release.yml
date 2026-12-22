@@ -10,7 +10,8 @@ name: release
 #   ci            ci.yml: the suite on each OS, the sanitizer, the bench gate
 #   sdist         the sdist, version <YYYYMMDD>.<N>
 #   wheels × OS   cibuildwheel builds each OS's wheel *from that sdist*, so the sdist is
-#                 proven complete (libvterm and the licences included)
+#                 proven complete (libvterm and the licences included). riscv64 is built and
+#                 smoke-tested under QEMU on an x86_64 machine, inside cibuildwheel
 #   smoke × OS    `uv tool install` of that OS's wheel, then release/smoke.py with
 #                 PYS_TERM=vterm, which fails when a wheel lacks the extension
 #   bundle × OS   release/bundle.py: that OS's wheel with its own standalone Python and
@@ -21,6 +22,12 @@ name: release
 #   pypi          the wheels and the sdist to PyPI (Trusted Publishing, environment pypi)
 #   release       the draft published, on the tag that started all this
 # so a failure before PyPI leaves only a draft, and one after it is finished by a rerun.
+#
+# A machine may be missing: GitHub had no Mac, or the emulated riscv64 build ran out of time.
+# The three gate-… jobs (release/gate.py) then let the release go on without it, and its notes
+# say what is missing; the next release brings it. A job that ran and failed stops the release.
+# Behind a gate each job needs its own `if`: the default one stops at any ancestor that did
+# not succeed, the missing machine too.
 on:
   push:
     tags: ['[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9].*']
@@ -32,6 +39,7 @@ on:
 
 permissions:
   contents: write
+  actions: read # the gates read this run's jobs
 
 env:
   # one OS per runner image; the wheel each builds is the wheel its smoke job installs
@@ -47,8 +55,27 @@ jobs:
     with:
       ref: ${{ inputs.ref }}
 
-  sdist:
+  gate-tests:
     needs: ci
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      os: ${{ steps.gate.outputs.os }}
+      note: ${{ steps.gate.outputs.note }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          sparse-checkout: release
+      - id: gate
+        run: python3 release/gate.py test sanitize bench
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  sdist:
+    needs: gate-tests
+    if: ${{ !cancelled() && needs.gate-tests.result == 'success' }}
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ steps.v.outputs.tag }}
@@ -126,18 +153,22 @@ jobs:
           path: dist/
 
   wheels:
+    name: wheels (${{ matrix.os }}, ${{ matrix.arch }})
     needs: sdist
+    if: ${{ !cancelled() && needs.sdist.result == 'success' }}
     strategy:
       fail-fast: true
       matrix:
         include:
           - { os: ubuntu-latest, arch: x86_64 }
           - { os: ubuntu-24.04-arm, arch: aarch64 }
+          - { os: ubuntu-latest, arch: riscv64 }
           - { os: macos-15, arch: arm64 }
           - { os: macos-15-intel, arch: x86_64 }
           - { os: windows-latest, arch: AMD64 }
           - { os: windows-11-arm, arch: ARM64 }
     runs-on: ${{ matrix.os }}
+    continue-on-error: ${{ startsWith(matrix.os, 'macos') || matrix.arch == 'riscv64' }} # gate-wheels judges it
     timeout-minutes: 30
     defaults:
       run:
@@ -148,9 +179,15 @@ jobs:
           name: sdist
           path: sdist
       - uses: astral-sh/setup-uv@v6
+      - uses: docker/setup-qemu-action@v3
+        if: matrix.arch == 'riscv64'
+        with:
+          platforms: riscv64
       - name: Build the wheel from the sdist
         env:
           CIBW_ARCHS: ${{ matrix.arch }}
+          # the smoke job needs a machine of its own; riscv64 has none, so it is tried here
+          CIBW_TEST_COMMAND: ${{ matrix.arch == 'riscv64' && 'PYS_TERM=vterm python {project}/release/smoke.py' || '' }}
         run: uvx "cibuildwheel==$CIBW_VERSION" sdist/*.tar.gz --output-dir wheelhouse
       - name: The wheel has the engine and both licences
         run: |
@@ -168,13 +205,33 @@ jobs:
           name: wheel-${{ matrix.os }}-${{ matrix.arch }}
           path: wheelhouse/*.whl
 
+  gate-wheels:
+    needs: wheels
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      os: ${{ steps.gate.outputs.os }}
+      note: ${{ steps.gate.outputs.note }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          sparse-checkout: release
+      - id: gate
+        run: python3 release/gate.py wheels
+        env:
+          GH_TOKEN: ${{ github.token }}
+
   smoke:
-    needs: [sdist, wheels]
+    needs: [sdist, gate-wheels]
+    if: ${{ !cancelled() && needs.gate-wheels.result == 'success' }}
     strategy:
       fail-fast: true
       matrix:
-        os: [ubuntu-latest, ubuntu-24.04-arm, macos-15, macos-15-intel, windows-latest, windows-11-arm]
+        os: ${{ fromJSON(needs.gate-wheels.outputs.os) }} # the systems that have a wheel
     runs-on: ${{ matrix.os }}
+    continue-on-error: ${{ startsWith(matrix.os, 'macos') }} # gate-installs judges it
     timeout-minutes: 10
     defaults:
       run:
@@ -209,12 +266,14 @@ jobs:
             --with pytest --with "py-screen==$VERSION" pytest -q -p no:cacheprovider tests/test_agents_smoke.py
 
   bundle:
-    needs: [sdist, wheels]
+    needs: [sdist, gate-wheels]
+    if: ${{ !cancelled() && needs.gate-wheels.result == 'success' }}
     strategy:
       fail-fast: true
       matrix:
-        os: [ubuntu-latest, ubuntu-24.04-arm, macos-15, macos-15-intel, windows-latest, windows-11-arm]
+        os: ${{ fromJSON(needs.gate-wheels.outputs.os) }}
     runs-on: ${{ matrix.os }}
+    continue-on-error: ${{ startsWith(matrix.os, 'macos') }} # gate-installs judges it
     timeout-minutes: 15
     defaults:
       run:
@@ -270,9 +329,27 @@ jobs:
           name: bundle-${{ matrix.os }}
           path: bundles/*
 
+  gate-installs:
+    needs: [smoke, bundle]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      os: ${{ steps.gate.outputs.os }}
+      note: ${{ steps.gate.outputs.note }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          sparse-checkout: release
+      - id: gate
+        run: python3 release/gate.py smoke bundle
+        env:
+          GH_TOKEN: ${{ github.token }}
+
   draft:
-    needs: [sdist, smoke, bundle]
-    if: github.event_name == 'push'
+    needs: [sdist, gate-tests, gate-wheels, gate-installs]
+    if: ${{ !cancelled() && needs.gate-installs.result == 'success' && github.event_name == 'push' }}
     runs-on: ubuntu-latest
     outputs:
       skip: ${{ steps.draft.outputs.skip }}
@@ -289,6 +366,10 @@ jobs:
           VERSION: ${{ needs.sdist.outputs.version }}
           SHA: ${{ needs.sdist.outputs.sha }}
           NEWS: ${{ needs.sdist.outputs.news }}
+          MISSING: |
+            ${{ needs.gate-tests.outputs.note }}
+            ${{ needs.gate-wheels.outputs.note }}
+            ${{ needs.gate-installs.outputs.note }}
         run: |
           # a commit is released once (a release's tag points at its commit)
           old=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 100 --json tagName,isDraft \
@@ -310,7 +391,13 @@ jobs:
             echo
             echo "$NEWS"
             echo
-            echo "**Tested:** the suite on Linux and macOS, and the RPC smoke test on Windows, on both engines (vterm, pyte); the vterm engine under ASan + UBSan (a differential fuzz run); its parse speed against the newest recorded run; then each wheel, installed, on the vterm engine (\`release/smoke.py\`)."
+            if [ -n "${MISSING//[[:space:]]/}" ]; then
+              echo "**Missing this time** (GitHub had no machine for it, or it ran out of time; the next release brings it):"
+              echo
+              echo "$MISSING" | grep -v '^[[:space:]]*$'
+              echo
+            fi
+            echo "**Tested**, but for anything named missing above: the suite on Linux and macOS, and the RPC smoke test on Windows, on both engines (vterm, pyte); the vterm engine under ASan + UBSan (a differential fuzz run); its parse speed against the newest recorded run; then each wheel, installed, on the vterm engine (\`release/smoke.py\`). The riscv64 wheels are tried under emulation (QEMU), never on a real machine."
             echo
             echo "**Install** (needs [uv](https://docs.astral.sh/uv/); it fetches Python 3.14 if missing; the command is \`pys\`):"
             echo '```'
@@ -324,6 +411,7 @@ jobs:
               case $whl in
                 *manylinux*x86_64*) os="Linux x86_64" ;;
                 *manylinux*aarch64*) os="Linux aarch64" ;;
+                *manylinux*riscv64*) os="Linux riscv64" ;;
                 *macosx*arm64*) os="macOS Apple Silicon" ;;
                 *macosx*x86_64*) os="macOS Intel" ;;
                 *win_amd64*) os="Windows x86_64" ;;
@@ -368,7 +456,7 @@ jobs:
 
   pypi:
     needs: [sdist, draft]
-    if: needs.draft.outputs.skip != 'true'
+    if: ${{ !cancelled() && needs.draft.result == 'success' && needs.draft.outputs.skip != 'true' }}
     runs-on: ubuntu-latest
     environment:
       name: pypi
@@ -394,6 +482,7 @@ jobs:
 
   release:
     needs: [sdist, draft, pypi]
+    if: ${{ !cancelled() && needs.pypi.result == 'success' }}
     runs-on: ubuntu-latest
     steps:
       - name: Publish the draft

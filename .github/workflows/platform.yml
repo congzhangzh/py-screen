@@ -12,14 +12,6 @@ on:
       - ".github/workflows/platform.yml"
   workflow_dispatch:
 jobs:
-  macos:
-    runs-on: macos-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
-      - run: uv python install 3.14
-      - run: uv run pytest -q
   windows:
     runs-on: windows-latest
     timeout-minutes: 15
