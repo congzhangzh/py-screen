@@ -34,8 +34,8 @@ made more powerful and improved by daily use. The design is in [`spec/`](https:/
 current version is [`spec/spec.v3.md`](https://github.com/congzhangzh/py-screen/blob/main/spec/spec.v3.md).
 
 ```bash
-uvx py-screen                     # try it: no install (the command is py-screen or pys)
-uv tool install py-screen         # the command is pys; uv fetches Python 3.14 if needed
+uvx --python 3.14 py-screen              # try it: no install (the command is py-screen or pys)
+uv tool install --python 3.14 py-screen  # the command is pys; uv fetches Python 3.14 if needed
 pys                               # attach, starting the server on first use
 ```
 
@@ -100,6 +100,7 @@ pys title --wid 3 --clear                 # or another one; no text: print it
 pys title --owner $PPID 'review · pys'    # dropped when that process ends
 pys attn ask --why 'needs a password'     # mark this window: it wants you (red tab)
 pys attn done --wid 3                     # its work is done, it waits (green); --clear
+pys status voice playing --owner $$       # a speaker on this window's tab, while $$ runs
 pys attach --guest  # a second screen (a phone, a web terminal): see "Several clients"
 pys reload          # new brain, same shells
 pys kill            # end everything
@@ -134,6 +135,16 @@ line still shows, as a short `7!`; the window list marks it too. `pys ls --json`
 `attn`, `attn_why` and `attn_at` per window. For Claude Code, `pys setup` adds the hooks
 that do it (below).
 
+**What a window is doing now** shows as a sign after its number, as a browser marks the tab
+that plays sound: `7 🔊 build`, its voice is playing; `7 🔇 build`, it is muted. A program
+sets it with `pys status voice playing|muted` and takes it off with `--clear`; with `--owner
+PID` it goes when that process ends. Click the sign to mute or unmute that window, without
+leaving the one you are in; prefix `v` goes to the window that is speaking. A tab too long for
+the line still shows its sign (`7 🔊`). Samvada, the voice, does all this by itself. A click
+runs one of a few commands pys knows (`samvada --session mute` or `unmute`): a program only
+passes its session's name (`--id`), never a command. Other kinds of status are kept and
+listed (`status` in `pys ls --json`), with no sign yet.
+
 **Your terminal sees them too.** A notification goes on to the terminal you attached from as
 OSC 777;notify, its title the window's (`build: done`), unless that window is the one in front
 of you there; and the windows' progress bars (OSC 9;4, ConEmu's, which installers, build tools
@@ -156,6 +167,7 @@ set), so the two don't fight. Override with `PREFIX` in the config or `PYS_PREFI
 | `x` / `X` | close the pane (window keeps running) / kill the window |
 | `n` `p` `0`–`9`, `Alt-0`–`Alt-9` | next, previous, select |
 | `!` | the next window that wants you (red first, then green) |
+| `v` | the window whose voice is playing |
 | `Space` or the prefix twice | toggle to the last window |
 | `w` `"` `F2` | window list (`j/k`, arrows, digits, Enter, Esc) |
 | `,` | rename the window |
@@ -684,7 +696,7 @@ Install with [uv](https://docs.astral.sh/uv/), which fetches Python 3.14 if need
 the wheel for your system:
 
 ```bash
-uv tool install py-screen          # the command is pys
+uv tool install --python 3.14 py-screen   # the command is pys
 ```
 
 The import is `py_screen` and the command `pys`. Until 20261109.2 the package was

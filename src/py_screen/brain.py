@@ -25,7 +25,7 @@ from pathlib import Path
 from wcwidth import wcswidth
 
 from . import config as cfgmod
-from . import about, mouse, platform, proto, settings, term
+from . import about, mouse, platform, proto, settings, status, term
 from .copymode import Copy
 from .layout import Layout, Pane, Split
 
@@ -96,7 +96,7 @@ HELP = [
     ("r, then h l j k =", "resize mode (any other key ends it)"),
     ("=", "equalise panes"),
     ("x / X", "close the pane / kill the window"),
-    ("n / p / !, 0-9", "next / previous / next that wants you (!); by number"),
+    ("n / p / ! / v, 0-9", "next / previous / wants you / speaks; by number"),
     ("Space, prefix twice", "toggle to the last window"),
     ("w  \"  F2", "window list (j k, arrows, digits, Enter, Esc)"),
     (",", "rename the window"),
@@ -128,6 +128,7 @@ CLOSE_ASK = " close? ✕ "
 MOUSE_HELP = [
     ("click", "focus a pane; mouse apps get the click too"),
     ("click a window in the status line", "select it; a middle-click kills it"),
+    ("click a tab's speaker", "🔊 mutes that window's voice, 🔇 unmutes it"),
     ("click + in the status line", "a new window, in the folder of the one in front"),
     ("click ▾ in the status line", "the window list; ✕ on a row, twice, closes it"),
     ("click ? in the status line", "this help"),
@@ -212,6 +213,9 @@ class Window:
     # shell left behind still works there. None: in no group.
     group: str | None = None
     attn_at: float = 0.0
+    # What its programs are doing now, by kind (`pys status`): the signs on its tab.
+    statuses: dict[str, status.Status] = field(default_factory=dict)
+    acting: status.Status | None = None   # the one a click's command is changing now
     alert: bool = False          # its app rang since the brain last looked (term.take_alert)
     notes: list = field(default_factory=list)   # (title, body) its app sent, to pass on
     progress: tuple[int, int] | None = None      # its app's last OSC 9;4: (state, percent)
@@ -306,6 +310,8 @@ class Client:
     progress: tuple[int, int] | None = None   # the OSC 9;4 last sent to its terminal
     late: int = 0                 # Ctrl-Ds its client dropped (client.LateEOF), and until
     late_until: float = 0.0       # when its status line says so
+    note: str = ""                # one line for this client on its status line (a click failed)
+    note_until: float = 0.0
 
 
 class Brain:
@@ -338,6 +344,7 @@ class Brain:
         self.server = {"pid": os.getppid(), "started": time.time()}
         self.change_handle: asyncio.TimerHandle | None = None
         self.hook_task: asyncio.Task | None = None
+        self.action_tasks: set[asyncio.Task] = set()   # clicks on a status sign under way
         self.hook_again = False                  # a change came while ON_CHANGE ran
         self.ending = False                      # pys kill / prefix Q: no more changes
 
@@ -714,6 +721,71 @@ class Brain:
                     return wid
         return None
 
+    # ---- statuses: what a window's programs are doing (`pys status`) -------------
+    def set_status(self, w: Window, kind: str, s: status.Status | None) -> None:
+        if w.statuses.get(kind) == s:
+            return
+        if s is None:
+            w.statuses.pop(kind, None)
+        else:
+            w.statuses[kind] = s
+        self.save_state()                         # no ON_CHANGE: it comes and goes too often
+        self.status_dirty = True
+        self.schedule_render()
+
+    def next_playing(self) -> int | None:
+        """The next window after the focused one whose voice is playing."""
+        i = self.order.index(self.current) if self.current in self.order else -1
+        for wid in self.order[i + 1:] + self.order[:i + 1]:
+            if (v := self.wins[wid].statuses.get("voice")) and v.state == "playing":
+                return wid
+        return None
+
+    def say(self, c: Client, text: str) -> None:
+        """One line on c's status line for a moment."""
+        c.note, c.note_until = text, time.monotonic() + LATE_SHOWN
+        self.status_dirty = True
+        self.schedule_render()
+        asyncio.get_running_loop().call_later(LATE_SHOWN + 0.05, self.note_over)
+
+    def note_over(self) -> None:
+        self.status_dirty = True
+        self.schedule_render()
+
+    async def status_action(self, c: Client, w: Window, kind: str) -> None:
+        """A click on a status sign: run its command (status.ACTIONS). The program tells pys
+        its new state, so the sign changes only when it really did."""
+        st = w.statuses[kind]
+        argv = status.action(kind, st)
+        if argv is None or w.acting is st:        # a second click before the sign changed
+            return
+        w.acting, why, proc = st, "", None
+        try:
+            if (exe := status.find(argv[0])) is None:
+                why = "not found"
+            else:
+                proc = await asyncio.create_subprocess_exec(
+                    exe, *argv[1:], stdin=asyncio.subprocess.DEVNULL,
+                    stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE,
+                    env=status.action_env(kind, st, w.wid,
+                                          os.path.realpath(proto.runtime_dir())))
+                _, err = await asyncio.wait_for(proc.communicate(), status.ACTION_TIMEOUT)
+                if proc.returncode:
+                    lines = err.decode("utf-8", "replace").strip().splitlines()
+                    why = term.clean(lines[-1], 120) if lines else f"exit {proc.returncode}"
+        except asyncio.TimeoutError:
+            why = f"no answer in {status.ACTION_TIMEOUT:.0f} s"
+            if proc and proc.returncode is None:
+                proc.kill()
+        except OSError as e:
+            why = str(e)
+        finally:
+            if w.acting is st:
+                w.acting = None
+        log(f"window {w.wid}: click on {kind} {st.state}: {' '.join(argv)}: {why or 'ok'}")
+        if why:
+            self.say(c, f"{argv[0]}: {why}")
+
     def parse_all(self, w: Window) -> None:
         """Parse everything w has pending now (a capture wants the exact screen)."""
         n = self.parse(w, len(w.pending))
@@ -874,6 +946,9 @@ class Brain:
                  "attn": {w.wid: [w.attn, w.attn_why, w.attn_at] for w in self.wins.values()
                           if w.attn},
                  "groups": {w.wid: w.group for w in self.wins.values() if w.group},
+                 "statuses": {w.wid: {k: [s.state, s.id, s.owner, s.owner_start]
+                                      for k, s in w.statuses.items()}
+                              for w in self.wins.values() if w.statuses},
                  "order": self.order}
         if self.widgets_shown is not None:
             state["widgets_shown"] = self.widgets_shown
@@ -930,6 +1005,11 @@ class Brain:
                     and v[0] in ATTN_LEVELS:
                 w = self.wins[int(k)]
                 w.attn, w.attn_why, w.attn_at = v[0], str(v[1]), float(v[2])
+        for k, sts in state.get("statuses", {}).items():
+            if int(k) in self.wins and isinstance(sts, dict):   # owner_loop drops one whose
+                self.wins[int(k)].statuses = {                  # owner is gone
+                    kind: status.Status(*v) for kind, v in sts.items()
+                    if isinstance(v, list) and len(v) == 4}
         if isinstance(state.get("widgets_shown"), bool):
             self.widgets_shown = state["widgets_shown"]
         order = [w for w in state.get("order", []) if w in self.wins]
@@ -1097,10 +1177,21 @@ class Brain:
         return out
 
     def tab_label(self, wid: int, short: bool = False) -> str:
+        """A tab: its number, flag, the signs of its statuses, its name. The signs come
+        before the name, so they are never cut and don't move when the name changes."""
         w = self.wins[wid]
         flag = ("*" if wid == self.current else "!" if w.attn else
                 "-" if wid == self.last else "")
-        return f" {wid}{flag} " if short else f" {wid}{flag} {w.name} "
+        sign = status.sign(w.statuses)
+        return f" {wid}{flag} " + (f"{sign} " if sign else "") + ("" if short else f"{w.name} ")
+
+    def tab_status(self, wid: int, cell: int) -> str | None:
+        """The kind of the status whose sign is at this cell of wid's tab, whole or short."""
+        w = self.wins[wid]
+        sign = status.sign(w.statuses)
+        if not sign:
+            return None
+        return status.hit(w.statuses, cell - (width(self.tab_label(wid, True)) - width(sign) - 1))
 
     def status_layout(self, right_w: int, cols: int | None = None, h: int = 1
                       ) -> tuple[list[tuple[int, str, int, int]], list[tuple[str, str, int, int]],
@@ -1224,6 +1315,8 @@ class Brain:
             return "\x1b[0;30;43m" + fit(
                 f" Ctrl-D ×{c.late} not sent: this terminal had just come to the front; "
                 "press it again if you mean this window ", cols) + "\x1b[0m"
+        if c and time.monotonic() < c.note_until:
+            return "\x1b[0;30;43m" + fit(f" {c.note} ", cols) + "\x1b[0m"
         if g := self.guard:
             held = f"{g['held']} key{'s' if g['held'] != 1 else ''} held, " if g["held"] else ""
             if g.get("failed"):
@@ -1316,22 +1409,21 @@ class Brain:
         after " pys + " first, then whole rows, then the last row up to the widgets; a
         label goes to the next row when it doesn't fit (cut only when it is wider than a
         whole row). On the last row they go, whole, until one doesn't fit. A window that
-        wants you (attn) is never left out for that: room for a short label (" 7! ") is
-        kept on the last row for each one further on, so it shows short there."""
+        wants you (attn) or has a status sign is never left out for that: room for a short
+        label (" 7! ") is kept on the last row for each one further on, so it shows short
+        there."""
         cols = self.cols if cols is None else cols
         x0 = self.status_left()[1]
-        short = {wid: f" {wid}! " for wid in self.order if self.wins[wid].attn}
+        short = {wid: self.tab_label(wid, True) for wid in self.order
+                 if self.wins[wid].attn or status.sign(self.wins[wid].statuses)}
         keep = sum(width(t) for t in short.values())      # room kept for those further on
         full = True                                       # whole labels still fit
         out: list[tuple[int, str, int, int]] = []
         r, x = 0, x0
         for wid in self.order:
-            w = self.wins[wid]
             if wid in short:
                 keep -= width(short[wid])
-            flag = ("*" if wid == self.current else "!" if w.attn else
-                    "-" if wid == self.last else "")
-            label: str | None = f" {wid}{flag} {w.name} "
+            label: str | None = self.tab_label(wid)
             while True:
                 last = r == rows - 1
                 end = max(0, cols - right_w) if last else cols
@@ -1373,7 +1465,9 @@ class Brain:
             mark = "!" if w.attn else " "
             btn = self.list_close_label(c, wid)
             grp = fit(w.group or "", gw) if gw else ""
-            text = fit(f" {wid:>3}{mark} {fit(w.name, 24)} {grp}{cfgmod.home_path(w.cwd())}",
+            sign = status.sign(w.statuses)
+            name = f"{sign} {w.name}" if sign else w.name
+            text = fit(f" {wid:>3}{mark} {fit(name, 24)} {grp}{cfgmod.home_path(w.cwd())}",
                        max(0, c.cols - width(btn)))
             rows.append((i, text, btn))
         out = [f"\x1b[1;1H\x1b[0;30;46m{rows[0]}\x1b[0m"]
@@ -1715,6 +1809,10 @@ class Brain:
                 if w.owner is not None and platform.proc_start(w.owner) != w.owner_start:
                     log(f"window {w.wid}: owner {w.owner} gone, agent title dropped")
                     self.set_agent_title(w, None)
+                for kind, s in list(w.statuses.items()):
+                    if s.owner is not None and platform.proc_start(s.owner) != s.owner_start:
+                        log(f"window {w.wid}: owner {s.owner} gone, status {kind} dropped")
+                        self.set_status(w, kind, None)
 
     # ---- widgets --------------------------------------------------------------
     async def widget_loop(self, wd: cfgmod.Widget) -> None:
@@ -2039,7 +2137,8 @@ class Brain:
         (as prefix c does), ▾ the window list (as prefix "), ? the help (as prefix ?), a
         click on a window's tab
         selects it, a middle-click on it kills that window (as prefix X does for the one
-        in front)."""
+        in front). A click on a status sign that is a button (the voice: mute, unmute) does
+        that and stays in the window you are in, as in a browser."""
         tabs, _labels, prow, _ = self.status_layout(self.status_right()[1], None, self.status_h)
         if row == prow and ev.x < 5 and ev.button == 0:   # " pys ": the settings
             self.open_settings(c)
@@ -2060,6 +2159,12 @@ class Brain:
                 if ev.button == 1:
                     log(f"middle-click on its tab: kill window {wid}")
                     self.to_keeper(proto.pack_ctl({"op": "kill", "wid": wid}))
+                elif ((kind := self.tab_status(wid, ev.x - x)) is not None and ev.button == 0
+                      and status.action(kind, self.wins[wid].statuses[kind])):
+                    t = asyncio.get_running_loop().create_task(
+                        self.status_action(c, self.wins[wid], kind))
+                    self.action_tasks.add(t)      # asyncio keeps only a weak reference
+                    t.add_done_callback(self.action_tasks.discard)
                 else:
                     self.select(wid)
                 return
@@ -2196,6 +2301,11 @@ class Brain:
         elif key == "!":
             if (wid := self.next_attn()) is not None:
                 self.select(wid)
+        elif key == "v":
+            if (wid := self.next_playing()) is not None:
+                self.select(wid)
+            else:
+                self.say(c, "no window's voice is playing")
         elif key == "p":
             self.step(-1)
         elif key.isdigit():
@@ -2401,6 +2511,7 @@ class Brain:
                                  "attn": w.attn, "attn_why": w.attn_why or None,
                                  "attn_at": w.attn_at or None, "group": w.group,
                                  "progress": list(w.progress) if w.progress else None,
+                                 "status": {k: s.state for k, s in w.statuses.items()},
                                  "size": [w.term.columns, w.term.lines]}
                                 for w in (self.wins[i] for i in self.order)],
                     "panes": [{"wid": p.wid, "x": p.x, "y": p.y, "w": p.w, "h": p.h,
@@ -2440,6 +2551,32 @@ class Brain:
             return {"ok": True, "wid": w.wid, "group": w.group,
                     "groups": {g: [x.wid for x in self.wins.values() if x.group == g]
                                for g in self.groups()}}
+        if cmd == "status":
+            w = self.wins.get(m.get("wid"))
+            if w is None:
+                return {"ok": False, "error": f"no window {m.get('wid')}"}
+            kind, owner = m.get("kind"), m.get("owner")
+            if kind is not None and not (isinstance(kind, str) and status.WORD.fullmatch(kind)):
+                return {"ok": False, "error": f"kind {kind!r}: a-z 0-9 -, at most 16"}
+            if kind is not None and "state" in m:  # absent: only read it; None: clear it
+                state, sid, start = m["state"], m.get("id"), None
+                if state is None:                 # with an owner: only that one's own
+                    old = w.statuses.get(kind)
+                    if old and (owner is None or old.owner == owner):
+                        self.set_status(w, kind, None)
+                else:
+                    if not (isinstance(state, str) and status.WORD.fullmatch(state)):
+                        return {"ok": False, "error": f"state {state!r}: a-z 0-9 -, at most 16"}
+                    if sid is not None and not (isinstance(sid, str) and status.ID.fullmatch(sid)):
+                        return {"ok": False, "error": f"id {sid!r}: letters, digits, . _ -, "
+                                "at most 100"}
+                    if owner is not None and (start := platform.proc_start(owner)) is None:
+                        return {"ok": False, "error": f"no process {owner}"}
+                    if kind not in w.statuses and len(w.statuses) >= status.KINDS_MAX:
+                        return {"ok": False, "error": f"at most {status.KINDS_MAX} statuses"}
+                    self.set_status(w, kind, status.Status(state, sid, owner, start))
+            return {"ok": True, "wid": w.wid,
+                    "status": {k: s.state for k, s in w.statuses.items()}}
         if cmd == "attn":
             w = self.wins.get(m.get("wid"))
             if w is None:

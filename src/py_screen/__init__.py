@@ -127,6 +127,24 @@ def main() -> None:
     at.add_argument("--why", help="what it waits for, shown with the mark")
     at.add_argument("--wid", type=int, help="the window (default: the one this runs in)")
     at.add_argument("--clear", action="store_true")
+    st = sub.add_parser("status", help="show what a program in a window is doing, as a sign on "
+                        "its tab (voice: playing or muted)",
+                        description="Set, clear or print a window's statuses: a sign on its tab "
+                        "while it lasts. pys shows voice playing (a speaker; a click mutes) and "
+                        "voice muted (a click unmutes); any other kind or state is kept and "
+                        "listed by `pys ls --json`, with no sign. With no state and no --clear, "
+                        "print them.")
+    st.add_argument("kind", nargs="?", help="what it is about: voice")
+    st.add_argument("state", nargs="?", help="playing, muted")
+    st.add_argument("--clear", action="store_true",
+                    help="take it off (with --owner: only if that process set it)")
+    st.add_argument("--id", help="the program's own name for what the sign stands for; a click "
+                    "passes it on (voice: Samvada's session)")
+    st.add_argument("--wid", type=int, help="the window (default: the one this runs in)")
+    sto = st.add_mutually_exclusive_group()
+    sto.add_argument("--owner", type=int, metavar="PID", help="take it off when this process ends")
+    sto.add_argument("--agent", action="store_true",
+                     help="the owner is the Claude Code session this runs under, if there is one")
     c = sub.add_parser("capture", help="print a window's screen")
     c.add_argument("wid", type=int, nargs="?")
     c.add_argument("--history", action="store_true", help="the scrollback first, then the screen")
@@ -202,13 +220,19 @@ def main() -> None:
                     sys.exit("pys: no Claude Code session above this process "
                              f"(no {claude.home() / 'sessions'}/<pid>.json of an ancestor); "
                              "pass --owner PID")
+        if a.cmd == "status":
+            if a.clear and (a.state or not a.kind):
+                sys.exit("pys: status takes a kind and a state, or a kind and --clear")
+            if a.agent:                          # none above it: no owner, it stays till cleared
+                from .agents import claude
+                a.owner = claude.agent_above(os.getpid())
         if a.cmd == "attn" and a.clear and a.level:
             sys.exit("pys: attn takes a level or --clear, not both")
         if a.cmd == "group" and a.clear and a.name:
             sys.exit("pys: group takes a name or --clear, not both")
         if a.cmd == "group" and a.list and a.wid is None and nested_in() is None:
             a.wid = rpc(cmd="ls")["current"]     # --list reads every group: any window does
-        if a.cmd in ("title", "attn", "group"):
+        if a.cmd in ("title", "attn", "group", "status"):
             if a.wid is None:
                 if (here := nested_in()) is None:
                     sys.exit("pys: not inside a window of this session; pass --wid")
@@ -231,6 +255,9 @@ def main() -> None:
                                 **({"level": None} if a.clear else
                                    {} if a.level is None else {"level": a.level,
                                                                "why": a.why or ""})),
+            "status": lambda: rpc(cmd="status", wid=a.wid, kind=a.kind, owner=a.owner,
+                                  **({"state": None} if a.clear else
+                                     {} if a.state is None else {"state": a.state, "id": a.id})),
             "group": lambda: rpc(cmd="group", wid=a.wid,
                                  **({"group": None} if a.clear else
                                     {} if a.name is None else {"group": a.name})),
@@ -255,6 +282,10 @@ def main() -> None:
                 print(f"{g}: {' '.join(map(str, wids))}")
         elif a.cmd == "group" and a.name is None and not a.clear:
             print(r["group"] or "")
+        elif a.cmd == "status" and a.state is None and not a.clear:
+            for k, v in r["status"].items():
+                if a.kind in (None, k):
+                    print(f"{k}: {v}")
         elif a.cmd == "attn" and a.level is None and not a.clear:
             print(f"{r['attn']}: {r['attn_why']}" if r["attn"] else "")
         elif a.cmd == "attn" and a.level and not r["attn"] and r["focused"]:
