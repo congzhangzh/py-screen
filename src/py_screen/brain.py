@@ -216,6 +216,10 @@ class Window:
     # What its programs are doing now, by kind (`pys status`): the signs on its tab.
     statuses: dict[str, status.Status] = field(default_factory=dict)
     acting: status.Status | None = None   # the one a click's command is changing now
+    # The agent that says itself, through its hook, when it wants you (pid, proc_start): while
+    # it runs, a bell or notification from the window is no news (Claude Code sends one 60 s
+    # after each turn as a reminder, which turned every finished window red). See Brain.rang.
+    reporter: tuple[int, str] | None = None
     alert: bool = False          # its app rang since the brain last looked (term.take_alert)
     notes: list = field(default_factory=list)   # (title, body) its app sent, to pass on
     progress: tuple[int, int] | None = None      # its app's last OSC 9;4: (state, percent)
@@ -638,7 +642,7 @@ class Brain:
                 self.send_progress(c)
         if w.alert:
             w.alert = False
-            self.attend(w, "ask", "bell")
+            self.rang(w)
         return acked
 
     # ---- notifications and progress, passed on to the terminal you attached from ----
@@ -701,6 +705,17 @@ class Brain:
             self.schedule_render()
             self.save_state()
         return w.attn is not None
+
+    def rang(self, w: Window) -> None:
+        """w's app rang the bell or sent a notification: a guess that it wants you. What a
+        program says itself (`pys attn`, an agent's hook) is better than that guess: it
+        never replaces a request's own words, and it counts for nothing while the agent
+        that reports for the window runs."""
+        if w.reporter and platform.proc_start(w.reporter[0]) == w.reporter[1]:
+            return
+        w.reporter = None
+        if w.attn != "ask":
+            self.attend(w, "ask", "bell")
 
     def saw_focused(self) -> None:
         """The focused window is in front of a client now: what it wanted, you saw."""
@@ -945,6 +960,7 @@ class Brain:
                             if w.owner is not None},
                  "attn": {w.wid: [w.attn, w.attn_why, w.attn_at] for w in self.wins.values()
                           if w.attn},
+                 "reporters": {w.wid: w.reporter for w in self.wins.values() if w.reporter},
                  "groups": {w.wid: w.group for w in self.wins.values() if w.group},
                  "statuses": {w.wid: {k: [s.state, s.id, s.owner, s.owner_start]
                                       for k, s in w.statuses.items()}
@@ -1005,6 +1021,9 @@ class Brain:
                     and v[0] in ATTN_LEVELS:
                 w = self.wins[int(k)]
                 w.attn, w.attn_why, w.attn_at = v[0], str(v[1]), float(v[2])
+        for k, r in state.get("reporters", {}).items():
+            if int(k) in self.wins and isinstance(r, list) and len(r) == 2:
+                self.wins[int(k)].reporter = (r[0], r[1])
         for k, sts in state.get("statuses", {}).items():
             if int(k) in self.wins and isinstance(sts, dict):   # owner_loop drops one whose
                 self.wins[int(k)].statuses = {                  # owner is gone
@@ -2581,6 +2600,11 @@ class Brain:
             w = self.wins.get(m.get("wid"))
             if w is None:
                 return {"ok": False, "error": f"no window {m.get('wid')}"}
+            agent = m.get("agent")                # an agent's hook: it reports for w now
+            if isinstance(agent, int) and (start := platform.proc_start(agent)) is not None \
+                    and w.reporter != (agent, start):
+                w.reporter = (agent, start)
+                self.save_state()
             if "level" in m:                      # absent: only read it; None: clear it
                 level = m["level"]
                 if level is not None and level not in ATTN_LEVELS:

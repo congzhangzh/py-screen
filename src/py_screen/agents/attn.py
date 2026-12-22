@@ -15,6 +15,11 @@ by claude and its hooks). Outside pys it does nothing. The window you are lookin
 never marked (the brain decides that: Brain.attend), and switching to a marked window
 clears it.
 
+Each event also names the claude it comes from: while that one runs, the brain takes its word
+and not the window's bell or notification (Brain.rang). The idle reminder left out above also
+comes as a notification in the terminal (OSC 777, 60 s after a turn), and that one turned every
+finished window red.
+
 A hook must never get in Claude's way: it prints nothing, always exits 0, and gives up
 after a few seconds if the server doesn't answer.
 
@@ -62,8 +67,10 @@ def main() -> int:
     from .. import proto
     level, why = what
     try:
+        from . import claude
         asyncio.run(asyncio.wait_for(
-            proto.rpc({"cmd": "attn", "wid": int(wid), "level": level, "why": why}), TIMEOUT))
+            proto.rpc({"cmd": "attn", "wid": int(wid), "level": level, "why": why,
+                       "agent": claude.agent_above(os.getpid())}), TIMEOUT))
     except Exception:                          # no server, an old one, a timeout: never
         pass                                   # Claude's problem
     return 0

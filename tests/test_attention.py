@@ -167,6 +167,79 @@ def test_an_ask_outlives_the_stop_hook() -> None:
         sess.kill()
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="the pty harness is POSIX-only")
+def test_a_reporting_agents_bell_is_no_request(tmp_path) -> None:
+    """Claude Code sends a notification 60 s after each turn, as a reminder. Its hook had said
+    done; pys turned that red. While the agent that reports runs, its bell marks nothing, and once
+    it is gone the window's bell counts again. A bell never takes a request's own words."""
+    from harness import PYS, Session, Term
+    sess = Session("attnbell", shell="/bin/sh")
+    t = Term(PYS + ["attach"], sess.env)
+    agent = None
+    try:
+        t.wait_for("$ ")
+        other = json.loads(sess.pys("new"))["wid"]
+
+        def win():
+            return next(w for w in json.loads(sess.pys("ls", "--json"))["windows"]
+                        if w["wid"] == other)
+
+        def ring(n):                              # and wait until pys has read it
+            sess.pys("send", "--enter", str(other), f"printf '\\a'; echo rang-$(({n}+0))")
+            deadline = time.monotonic() + 10
+            while f"rang-{n}" not in sess.pys("capture", str(other)).splitlines():
+                assert time.monotonic() < deadline
+                time.sleep(0.05)
+
+        # a stand-in claude: a process with a session file, whose child runs the hook
+        code = ("import os, subprocess, sys\n"
+                "for name in sys.stdin:\n"
+                "    subprocess.run([sys.executable, '-m', 'py_screen.agents.attn'], text=True,\n"
+                "                   input='{\"hook_event_name\": \"%s\"}' % name.strip(),\n"
+                "                   encoding='utf-8')\n"
+                "    print('told', flush=True)\n")
+        env = dict(sess.env, PYS_WINDOW=str(other), PYS_SESSION=str(sess.dir),
+                   CLAUDE_CONFIG_DIR=str(tmp_path))
+        agent = subprocess.Popen([sys.executable, "-c", code], env=env, text=True,
+                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, encoding="utf-8")
+        (tmp_path / "sessions").mkdir()
+        (tmp_path / "sessions" / f"{agent.pid}.json").write_text(
+            json.dumps({"sessionId": "s", "pid": agent.pid}), encoding="utf-8")
+
+        def hook(name):
+            agent.stdin.write(name + "\n")
+            agent.stdin.flush()
+            assert agent.stdout.readline() == "told\n"
+
+        hook("Stop")
+        assert win()["attn"] == "done"
+        ring(1)
+        assert win()["attn"] == "done"            # was: ask, "bell"
+        sess.pys("attn", "--clear", "--wid", str(other))      # you looked, and went away
+        ring(2)
+        assert win()["attn"] is None
+        sess.pys("reload")                        # still known to a new brain
+        deadline = time.monotonic() + 10
+        while not sess.pys("ls", "--json", check=False):
+            assert time.monotonic() < deadline
+            time.sleep(0.05)
+        ring(3)
+        assert win()["attn"] is None
+        sess.pys("attn", "ask", "--why", "which one?", "--wid", str(other))
+        agent.kill()
+        agent.wait()
+        ring(4)
+        assert (win()["attn"], win()["attn_why"]) == ("ask", "which one?")
+        sess.pys("attn", "--clear", "--wid", str(other))
+        ring(5)                                   # no agent now: a bell is all there is
+        assert (win()["attn"], win()["attn_why"]) == ("ask", "bell")
+    finally:
+        if agent and agent.poll() is None:
+            agent.kill()
+        t.close()
+        sess.kill()
+
+
 def test_the_hook_outside_pys_does_nothing() -> None:
     env = {k: v for k, v in __import__("os").environ.items()
            if k not in ("PYS_WINDOW", "PYS_SESSION")}
