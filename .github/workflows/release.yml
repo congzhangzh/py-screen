@@ -346,6 +346,12 @@ jobs:
         run: python3 release/gate.py smoke bundle
         env:
           GH_TOKEN: ${{ github.token }}
+      # every file as it will be published: no archive may name who built it
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - run: python3 release/owners.py dist/*
 
   draft:
     needs: [sdist, gate-tests, gate-wheels, gate-installs]

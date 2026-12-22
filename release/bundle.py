@@ -129,6 +129,13 @@ def standalone_python(tmp: Path) -> Path:
     return dirs[0]
 
 
+def no_owner(member: tarfile.TarInfo) -> tarfile.TarInfo:
+    """A tar records who owned each file; an archive for everyone must not name its builder."""
+    member.uid = member.gid = 0
+    member.uname = member.gname = ""
+    return member
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--wheels", required=True, type=Path)
@@ -214,7 +221,7 @@ def main() -> None:
                     z.write(f, f.relative_to(tmp))
         else:
             with tarfile.open(archive, "w:gz", compresslevel=9) as tf:
-                tf.add(root, arcname=name)          # keeps symlinks and the exec bits
+                tf.add(root, arcname=name, filter=no_owner)  # keeps symlinks and the exec bits
     size = archive.stat().st_size / 1e6
     print(f"bundle: {archive} ({size:.1f} MB, Python {ver})")
 
