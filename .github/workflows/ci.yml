@@ -45,12 +45,12 @@ jobs:
       - name: The suite on vterm (the default)
         run: uv run --no-sync pytest -q $TESTS
         env:
-          TESTS: ${{ runner.os == 'Windows' && 'tests/test_rpc_smoke.py tests/test_agents_smoke.py' || '' }}
+          TESTS: ${{ runner.os == 'Windows' && 'tests/test_rpc_smoke.py tests/test_agents_smoke.py tests/test_ctrl_c.py' || '' }}
           PYTHONWARNDEFAULTENCODING: "1"
       - name: The suite on pyte
         run: PYS_TERM=pyte uv run --no-sync pytest -q $TESTS
         env:
-          TESTS: ${{ runner.os == 'Windows' && 'tests/test_rpc_smoke.py tests/test_agents_smoke.py' || '' }}
+          TESTS: ${{ runner.os == 'Windows' && 'tests/test_rpc_smoke.py tests/test_agents_smoke.py tests/test_ctrl_c.py' || '' }}
           PYTHONWARNDEFAULTENCODING: "1"
 
   sanitize:

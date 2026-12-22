@@ -17,6 +17,9 @@ Mechanics that differ from POSIX, and why:
 - The keeper starts with CREATE_NO_WINDOW: it gets a hidden console of its own, which
   the brain inherits, so no console window pops up and closing the user's terminal
   does not end the session.
+- Ctrl-C is a flag that children inherit: a process started with CREATE_NEW_PROCESS_GROUP
+  (or below one) ignores CTRL_C_EVENT, and so does all it starts. The keeper is started
+  without it, and turns Ctrl-C back on before each window's program, whoever started pys.
 """
 
 from __future__ import annotations
@@ -159,6 +162,9 @@ class WinPty:
 
 
 def spawn_pty(cmd: list[str], cwd: str | None, env: dict, cols: int, rows: int) -> WinPty:
+    # The child takes over this process's "ignore Ctrl-C" flag, and with it on no program in
+    # the window is ever interrupted (only one that reads the key itself, in raw mode, sees it).
+    _k32.SetConsoleCtrlHandler(None, False)
     return WinPty(cmd, cwd, env, cols, rows)
 
 
@@ -259,7 +265,9 @@ def check_path(p: Path) -> None:
 
 
 def start_detached(argv: list[str], log: Path) -> None:
-    flags = subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP
+    # Its own hidden console already keeps the terminal's Ctrl-C away. No CREATE_NEW_PROCESS_
+    # GROUP: that would turn Ctrl-C off in the keeper and in every window below it.
+    flags = subprocess.CREATE_NO_WINDOW
     with open(log, "ab") as logf:
         try:                                         # leave the terminal's job if allowed
             subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=logf, stderr=logf,
