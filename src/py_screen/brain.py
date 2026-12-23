@@ -100,7 +100,7 @@ HELP = [
     ("Space, prefix twice", "toggle to the last window"),
     ("w  \"  F2", "window list (j k, arrows, digits, Enter, Esc)"),
     (",", "rename the window"),
-    ("S", "hide / show the widgets (the tabs get the line)"),
+    ("S / g", "hide or show: the widgets / the group lines"),
     ("a", "send a literal prefix"),
     ("[ / ]", "copy mode (/ ? search, v select, y copy, q) / paste"),
     ("? / o", "this help / settings (buttons, status rows, mouse)"),
@@ -123,6 +123,10 @@ GROUP_RE = re.compile(rf"[A-Za-z0-9][A-Za-z0-9._-]{{0,{GROUP_MAX - 1}}}")
 GROUP_COLORS = (36, 35, 32, 34, 33)   # a group's name on the status line, bold: by its name
 LIST_TAB = " ▾ "
 HELP_TAB = " ? "
+# After them, once the groups take lines of their own (or are hidden): hide them / bring them
+# back. ⊟ ⊞ as a file tree's fold and unfold; Neutral too.
+HIDE_TAB, SHOW_TAB = " ⊟ ", " ⊞ "
+SMALL_COLS, SMALL_ROWS = 80, 24   # a terminal under either (a phone) keeps its own hide / show
 CLOSE = " ✕ "
 CLOSE_ASK = " close? ✕ "
 MOUSE_HELP = [
@@ -131,7 +135,7 @@ MOUSE_HELP = [
     ("click a tab's speaker", "🔊 mutes that window's voice, 🔇 unmutes it"),
     ("click + in the status line", "a new window, in the folder of the one in front"),
     ("click ▾ in the status line", "the window list; ✕ on a row, twice, closes it"),
-    ("click ? in the status line", "this help"),
+    ("click ? / ⊟ in the status line", "this help / hide the groups; ⊞ shows them"),
     ("click pys in the status line", "the settings (as prefix o)"),
     ("drag a border", "resize: a │ separator or a caption line"),
     ("wheel, touch drag", "scroll back the pane under it; arrows for vim, less"),
@@ -326,6 +330,9 @@ class Brain:
         self.v = self.home                       # the view in effect: see use()
         self.sizer: Client | None = None         # the client whose panes size the windows
         self.widgets_shown: bool | None = None   # prefix S; None: SHOW_WIDGETS decides
+        # The group lines hidden (⊟, prefix g), for small terminals and for the others: hiding
+        # them on a phone leaves the desktop's as they are, and each is as you left it.
+        self.hidden = {"small": False, "large": False}
         self.clients: list[Client] = []
         self.keeper_w: asyncio.StreamWriter | None = None
         self.pending: dict[str, asyncio.Future] = {}
@@ -393,6 +400,31 @@ class Brain:
         """Make c's view the one in effect (by default the lead's, or home with none)."""
         c = c or self.lead()
         self.v = c.view if c else self.home
+
+    def size_class(self) -> str:
+        """Which hide / show the view in effect goes by: a phone's or a desktop's."""
+        return "small" if self.cols < SMALL_COLS or self.rows < SMALL_ROWS else "large"
+
+    @property
+    def folded(self) -> bool:
+        """The view in effect shows no group lines: its status line is one row."""
+        return self.hidden[self.size_class()]
+
+    def toggle_groups(self, c: Client) -> None:
+        """Hide the group lines, or bring them back, in every terminal of c's size class; c's
+        window takes the rows. With nothing to hide it says so."""
+        if not self.folded and not self.status_groups():
+            self.say(c, "no group lines to hide: pys group puts a window in a group")
+            return
+        kind = self.size_class()
+        self.hidden[kind] = not self.hidden[kind]
+        self.shrink_all()
+        v0 = self.v
+        for v in self.views():
+            self.v = v
+            self.fit_status()
+        self.v = v0
+        self.relayout()                           # saves the state too
 
     def views(self) -> list[View]:
         return [c.view for c in self.clients] or [self.home]
@@ -965,7 +997,7 @@ class Brain:
                  "statuses": {w.wid: {k: [s.state, s.id, s.owner, s.owner_start]
                                       for k, s in w.statuses.items()}
                               for w in self.wins.values() if w.statuses},
-                 "order": self.order}
+                 "order": self.order, "hidden": self.hidden}
         if self.widgets_shown is not None:
             state["widgets_shown"] = self.widgets_shown
         try:
@@ -1031,6 +1063,10 @@ class Brain:
                     if isinstance(v, list) and len(v) == 4}
         if isinstance(state.get("widgets_shown"), bool):
             self.widgets_shown = state["widgets_shown"]
+        hidden = state.get("hidden")
+        if isinstance(hidden, dict):
+            self.hidden.update({k: v for k, v in hidden.items()
+                                if k in self.hidden and isinstance(v, bool)})
         order = [w for w in state.get("order", []) if w in self.wins]
         self.order = order + [w for w in self.order if w not in order]
 
@@ -1124,7 +1160,7 @@ class Brain:
         h = self.status_h
         msg = self.status_message(c, cols)
         right_parts, right_w = ([], 0) if msg is not None else self.status_right(cols)
-        left, left_w = self.status_left()
+        left, left_w = self.status_left(h)
         tabs, labels, prow, _ = self.status_layout(right_w, cols, h)
         items: list[list[tuple[int, str, int]]] = [[] for _ in range(h)]
         items[prow].append((0, left, left_w))
@@ -1226,10 +1262,12 @@ class Brain:
         show short (" 7 "), and on a terminal too short for every line the windows of the
         lines left out go on pys's row. fit_status picks h."""
         cols = self.cols if cols is None else cols
+        if self.folded:
+            return *self.folded_tabs(right_w, cols), 0, True
         if not self.status_groups():
             tabs, fits = self.status_tabs(right_w, cols, h)
             return tabs, [], 0, fits
-        x0 = self.status_left()[1]
+        x0 = self.status_left(h)[1]
         lines = self.product_lines()
         tabs: list[tuple[int, str, int, int]] = []
         labels: list[tuple[str, str, int, int]] = []
@@ -1279,6 +1317,40 @@ class Brain:
         if rest:
             place(rest, x0, [h - 1], x0, max(0, cols - right_w))
         return tabs, labels, h - 1, fits
+
+    def folded_tabs(self, right_w: int, cols: int
+                    ) -> tuple[list[tuple[int, str, int, int]], list[tuple[str, str, int, int]]]:
+        """The one row while the group lines are hidden: (tabs, labels) as status_layout. The
+        window in front, then only those you'd miss: red (it asks you), a voice or another
+        sign, green (its turn ended), short (" 7! "); those that don't fit are a count (" +4 ",
+        in the most urgent one's colour), a button that opens the window list. The front
+        window's tab is whole only when that costs none of the others its place."""
+        x, end = self.status_left(1)[1], max(0, cols - right_w)
+        rank = {"ask": 0, "done": 2}
+        others = sorted((wid for wid in self.order if wid != self.current and
+                         (self.wins[wid].attn or status.sign(self.wins[wid].statuses))),
+                        key=lambda wid: rank.get(self.wins[wid].attn or "", 1))
+        short = [(wid, self.tab_label(wid, True)) for wid in others]
+        tabs: list[tuple[int, str, int, int]] = []
+        if self.current in self.wins:
+            whole = self.tab_label(self.current)
+            fits = x + width(whole) + sum(width(t) for _, t in short) <= end
+            label = whole if fits else self.tab_label(self.current, True)
+            if x + width(label) <= end:
+                tabs.append((self.current, label, x, 0))
+                x += width(label)
+        labels: list[tuple[str, str, int, int]] = []
+        for i, (wid, label) in enumerate(short):
+            left = len(short) - i - 1             # those after it: room for their count
+            if x + width(label) + (width(f" +{left} ") if left else 0) > end:
+                more = f" +{left + 1} "
+                if x + width(more) <= end:
+                    labels.append((more, ATTN_COLORS.get(self.wins[wid].attn or "", "\x1b[0m"),
+                                   x, 0))
+                break
+            tabs.append((wid, label, x, 0))
+            x += width(label)
+        return tabs, labels
 
     def group_rows(self, lines: list[list], namew: int, cols: int,
                    avail: int | None = None) -> list[int]:
@@ -1351,7 +1423,11 @@ class Brain:
         many that no pane row is left): it grows as soon as a tab would be left out, and
         gives a row back only after a window opened or ended or the terminal was resized.
         So a title or a widget that changes its length (an agent's busy / free) can't
-        make every pane jump by a row, and each app redraw. True if the rows changed."""
+        make every pane jump by a row, and each app redraw. Hidden group lines: one row.
+        True if the rows changed."""
+        if self.folded:
+            changed, self.status_h, self.status_shrink = self.status_h != 1, 1, False
+            return changed
         right_w = self.status_right()[1]
         if self.status_groups():                  # one row, or the product lines + pys's own
             top = max(1, self.rows - 2)
@@ -1374,22 +1450,29 @@ class Brain:
         changed, self.status_h = h != self.status_h, h
         return changed
 
-    def status_buttons(self) -> list[tuple[str, int]]:
-        """The buttons after " pys ": (label, start column). Only while the mouse is on (a
-        button you can't click would only take room) and BUTTONS is not False (you know
-        the keys and want the room for the tabs)."""
-        if not (self.cfg.mouse and self.cfg.buttons):
-            return []
+    def status_buttons(self, h: int) -> list[tuple[str, int]]:
+        """The buttons after " pys " on a status line of h rows: (label, start column). Only
+        while the mouse is on (a button you can't click would only take room) and BUTTONS
+        is not False (you know the keys and want the room for the tabs). With ADVANCED the
+        last one hides the group lines, where there are any; while they are hidden ⊞ always
+        shows, whatever the settings: the way back is never out of sight."""
         out, x = [], 5
-        for b in (NEW_TAB, LIST_TAB, HELP_TAB):
+        if not self.cfg.mouse:
+            return out
+        bs = [NEW_TAB, LIST_TAB, HELP_TAB] if self.cfg.buttons else []
+        if self.folded:
+            bs.append(SHOW_TAB)
+        elif self.cfg.buttons and self.cfg.advanced and h > 1 and self.status_groups():
+            bs.append(HIDE_TAB)
+        for b in bs:
             out.append((b, x))
             x += width(b)
         return out
 
-    def status_left(self) -> tuple[str, int]:
-        """What starts the status line: " pys " and its buttons; and its width, where the
-        window tabs start."""
-        bs = self.status_buttons()
+    def status_left(self, h: int = 1) -> tuple[str, int]:
+        """What starts a status line of h rows: " pys " and its buttons; and its width, where
+        the window tabs start."""
+        bs = self.status_buttons(h)
         text = "\x1b[0;30;46m pys " + "".join(f"\x1b[0;1;36m{b}" for b, _ in bs) + "\x1b[0m"
         return text, 5 + sum(width(b) for b, _ in bs)
 
@@ -2153,16 +2236,16 @@ class Brain:
 
     async def status_click(self, c: Client, ev: mouse.Event, row: int) -> None:
         """A press on the status line, as a tab bar works in a GUI: + opens a new window
-        (as prefix c does), ▾ the window list (as prefix "), ? the help (as prefix ?), a
-        click on a window's tab
+        (as prefix c does), ▾ the window list (as prefix "), ? the help (as prefix ?), ⊟ / ⊞
+        hides the group lines and brings them back (as prefix g), a click on a window's tab
         selects it, a middle-click on it kills that window (as prefix X does for the one
         in front). A click on a status sign that is a button (the voice: mute, unmute) does
         that and stays in the window you are in, as in a browser."""
-        tabs, _labels, prow, _ = self.status_layout(self.status_right()[1], None, self.status_h)
+        tabs, labels, prow, _ = self.status_layout(self.status_right()[1], None, self.status_h)
         if row == prow and ev.x < 5 and ev.button == 0:   # " pys ": the settings
             self.open_settings(c)
             return
-        for b, x in self.status_buttons():
+        for b, x in self.status_buttons(self.status_h):
             if row == prow and x <= ev.x < x + width(b):
                 if ev.button == 0 and b == NEW_TAB:
                     w = await self.new_window_here()
@@ -2172,7 +2255,13 @@ class Brain:
                 elif ev.button == 0 and b == HELP_TAB:
                     c.mode, c.help_page = "help", 0
                     self.schedule_render()
+                elif ev.button == 0 and b in (HIDE_TAB, SHOW_TAB):
+                    self.toggle_groups(c)
                 return
+        if self.folded and ev.button == 0 and any(      # " +4 ": the windows left out
+                x <= ev.x < x + width(text) for text, _, x, _ in labels):
+            self.open_list(c)
+            return
         for wid, label, x, r in tabs:
             if r == row and x <= ev.x < x + width(label):
                 if ev.button == 1:
@@ -2315,6 +2404,8 @@ class Brain:
             self.save_state()
             self.status_dirty = True
             self.schedule_render()
+        elif key == "g":
+            self.toggle_groups(c)
         elif key == "n":
             self.step(1)
         elif key == "!":
@@ -2518,6 +2609,7 @@ class Brain:
                     "client_sizes": [[c.cols, c.rows] for c in self.clients],
                     "client_views": [{"cols": c.cols, "rows": c.rows, "guest": c.guest,
                                       "current": c.view.layout.focus.wid,
+                                      "status_rows": c.view.status_h,
                                       "lead": c is self.lead()} for c in self.clients],
                     "windows": [{"wid": w.wid, "pid": w.pid, "name": w.name,
                                  "title": w.title, "agent_title": w.agent_title,

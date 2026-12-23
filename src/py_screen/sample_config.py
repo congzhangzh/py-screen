@@ -289,6 +289,8 @@ BIND = {
 # BUTTONS = True       # False: no + ▾ ? after " pys " (you know the keys); the room goes
 #                      # to the window tabs. Clicks on a tab work as before
 # SLOGAN = True        # False: no motto, dim, in the status line's blank space
+# ADVANCED = False     # True: a ⊟ after the ?, which hides the group lines and brings them
+#                      # back (prefix g does it either way)
 # STATUS_LINES = 2     # the window tabs wrap onto up to this many status rows when they
 #                      # don't fit in one; 1 = one row, a tab that doesn't fit is left out
 

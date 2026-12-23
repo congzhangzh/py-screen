@@ -174,6 +174,7 @@ set), so the two don't fight. Override with `PREFIX` in the config or `PYS_PREFI
 | `w` `"` `F2` | window list (`j/k`, arrows, digits, Enter, Esc) |
 | `,` | rename the window |
 | `S` | hide / show the widgets on the right of the status line, so the window tabs get the whole line (kept across a reload; `SHOW_WIDGETS = False` in the config starts hidden) |
+| `g` | hide / show the group lines (see [Product groups](#product-groups)) |
 | `?` | help: the windows (a digit or a click selects one), these keys, your config's bindings; Space pages when it does not fit |
 | `o` | settings (also a click on ` pys `): see below |
 | `a` | send a literal prefix |
@@ -203,6 +204,7 @@ On by default, like tmux's `mouse on`:
 | click the `+` after ` pys ` | open a new window in the folder of the one in front (as prefix `c`); shown only while the mouse is on |
 | click the `▾` after the `+` | the window list (as prefix `"`); a `✕` ends each row: click it once and it asks `close? ✕`, click again and that window closes, the list stays open; any other click or key cancels |
 | click the `?` after the `▾` | this help (as prefix `?`): every key, your bindings, the mouse; a click on a window in it selects that window |
+| click `⊟` / `⊞` after the `?` | hide the group lines / bring them back (as prefix `g`); `⊟` shows with `ADVANCED = True` |
 | drag a `│` separator or a caption line | resize the panes on both sides |
 | wheel, touch drag | goes to the pane under the pointer, focused or not: an app that asked for the mouse gets it; a full-screen app that didn't (less, man) gets arrow keys; anything else (a shell, Claude Code) scrolls back through its history (see Scrollback) |
 | Shift+drag | select text in your terminal (most terminals; the mouse is pys's otherwise) |
@@ -302,6 +304,17 @@ Each piece of pys's row can go: `BUTTONS = False`, `SLOGAN = False`, `SHOW_WIDGE
 doesn't use groups or wants the rows: the plain flow of tabs, as without groups; each
 window keeps its group, so `pys-agents team` still works.
 
+**Hidden, one tap away.** On a phone the lines of many groups can take most of the screen. Prefix
+`g` hides them, and so does the `⊟` after the `?` once `ADVANCED = True` (a row in the
+settings). One row stays: the window in front, those you'd miss (red, a voice, green; `+4`
+counts what doesn't fit and opens the window list) and the widgets. `⊞` or prefix `g` brings
+them back. A small terminal (under 80 columns or 24 rows) and a large one each keep their own
+choice, also across a reload, so hiding them on the phone leaves the desktop as it is.
+
+```
+ pys  +  ▾  ?  ⊞  7* product-b-po-g8 free  3!  6!  +4
+```
+
 It grows as soon as a tab would not fit whole and goes back only when a window opens or
 ends or the terminal is resized, like the status line's rows. `pys-agents team` lists the
 windows of your own group with their roles (the first word of a title before a `-`:
@@ -392,6 +405,7 @@ STATUS_LINES = 2                  # rows the window tabs may take; 1 = one row, 
 BUTTONS = True                    # + ▾ ? after " pys "; False gives their room to the tabs
 SLOGAN = True                     # the motto, dim, in the status line's blank space
 GROUPS = True                     # product groups on lines of their own; False: the plain flow
+ADVANCED = False                  # True: a ⊟ button that hides the group lines (prefix g)
 CAPTIONS = True                   # the caption line under a window; False: none while it fills
                                   # the screen (its text takes the row), a split keeps them
 FORWARD_NOTIFY = True             # notifications and progress go on to your terminal's tab
@@ -707,8 +721,8 @@ uv tool install --python 3.14 py-screen   # the command is pys
 ```
 
 The import is `py_screen` and the command `pys`. Until 20261109.2 the package was
-`py-screen-mux` (an older `pyscreen` held the name); that name gets no more releases, so
-`uv tool upgrade py-screen-mux` stays at 20261109.2. To move to the new name:
+`py-screen-mux` (an older `pyscreen` held the name); that name is no longer on PyPI, so
+`uv tool upgrade py-screen-mux` finds nothing. To move to the new name:
 `uv tool uninstall py-screen-mux && uv tool install py-screen`, then `pys setup --yes` (it
 points the skills and the hook at the new install).
 

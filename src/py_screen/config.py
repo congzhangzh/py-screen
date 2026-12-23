@@ -25,6 +25,8 @@ Read by every brain start, so `pys reload` (C-a R) applies an edit. Example:
                                               # while it fills the screen (a split keeps them)
     GROUPS = True                             # product groups (pys group) on lines of their
                                               # own; False: one flow of tabs, as without them
+    ADVANCED = False                          # True: ⊟ after the ?, which hides the group
+                                              # lines (prefix g does it either way)
     FORWARD_NOTIFY = True                     # a window's notifications (OSC 9, 777) and its
                                               # progress (OSC 9;4) go on to your terminal
                                               # (Ghostty's tab dot and bar); False: pys only
@@ -155,6 +157,7 @@ class Config:
     buttons: bool = True          # + ▾ ? after " pys " (with the mouse on)
     slogan: bool = True           # the motto, dim, in the status line's blank space
     groups: bool = True           # product lines on the status line; False: the plain flow
+    advanced: bool = False        # the button that hides the group lines (prefix g always does)
     captions: bool = True         # a lone pane's caption line; False: its text takes the row
     forward_notify: bool = True   # notifications and progress go on to the outer terminal
     origin: dict = field(default_factory=dict)   # panel key → the file that set it
@@ -257,6 +260,7 @@ def load_config() -> Config:
     cfg.buttons = bool(ns.get("BUTTONS", True))
     cfg.slogan = bool(ns.get("SLOGAN", True))
     cfg.groups = bool(ns.get("GROUPS", True))
+    cfg.advanced = bool(ns.get("ADVANCED", False))
     cfg.captions = bool(ns.get("CAPTIONS", True))
     cfg.forward_notify = bool(ns.get("FORWARD_NOTIFY", True))
     try:
