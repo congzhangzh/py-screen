@@ -300,6 +300,8 @@ class Client:
     modes: set[int] = field(default_factory=set)
     stale: bool = True            # needs a full redraw
     panel: list[str] | None = None   # the rows an overlay last drew; None: no overlay up
+    status: list[str] = field(default_factory=list)   # the status line's rows as last sent
+    cursor: str = ""              # and the cursor ("": hidden)
     armed: bool = False           # the prefix was typed
     mode: str | None = None       # None | "list" | "rename" | "resize"
     list_idx: int = 0
@@ -663,7 +665,7 @@ class Brain:
             if n and wid in self.wins:
                 self.to_keeper(proto.pack_ctl({"op": "ack", "wid": wid, "n": n}))
         if parsed_hidden:
-            self.status_dirty = True              # a hidden window's title may have changed
+            self.status_dirty = True              # what its tab shows may have changed
         if self.clients and (parsed_shown or parsed_hidden):
             self.schedule_render()
         if any(w.pending for w in self.wins.values()):
@@ -672,8 +674,10 @@ class Brain:
     def parse(self, w: Window, n: int) -> int:
         """w.parse, and pass on what its app copied. Any window may copy, shown or not,
         like any terminal tab: the app is the one that decides."""
-        was = w.progress
+        was, name = w.progress, w.name
         acked = w.parse(n)
+        if w.name != name:                        # its tab says so, shown or not
+            self.status_dirty = True
         if w.clip is not None:
             self.copied(w.clip)
             w.clip = None
@@ -1163,8 +1167,9 @@ class Brain:
                        for x, y, h in self.layout.separators for i in range(h)
                        if x < vc and y + i < vr - self.status_h)
 
-    def status_line(self, c: Client | None = None) -> str:
-        """The status line: its rows at the bottom of the view. Without groups the window
+    def status_line(self, c: Client | None = None) -> list[str]:
+        """The status line: its rows at the bottom of the view, each with its place, so one
+        can be sent without the others (render_client). Without groups the window
         tabs flow like text from its first row, after " pys + "; with groups, see
         status_layout. The widgets sit at the right of its last row. A mode (rename, copy,
         resize, the key hold) says what it does on the last row."""
@@ -1199,7 +1204,7 @@ class Brain:
                            + "".join(right_parts) + "\x1b[0m")
             else:
                 out.append(row + line + "\x1b[0m" + " " * max(0, cols - used))
-        return "".join(out)
+        return out
 
     def groups(self) -> list[str]:
         """The product groups, in the order their first window comes."""
@@ -1862,7 +1867,10 @@ class Brain:
         self.status_dirty = False
 
     def render_client(self, c: Client, changed: dict[int, set[int]], whole_w: set[int]) -> None:
-        """c's frame, in its own view (self.v is c's)."""
+        """c's frame, in its own view (self.v is c's): only what differs from what c's
+        terminal shows, and no frame at all when nothing does. A hidden window that prints
+        brings us here many times a second, and each frame makes the terminal draw. A stale
+        client (new, resized, redrawn with C-l, an overlay closed) gets everything."""
         if c.writer.is_closing():
             return
         if c.writer.transport.get_write_buffer_size() > CLIENT_HIGH_WATER:
@@ -1922,18 +1930,17 @@ class Brain:
             rows = (self.window_list(c) if c.mode == "list" else
                     self.watch_list(c) if c.mode == "watch" else
                     self.settings_screen(c) if c.mode == "settings" else self.help_screen(c))
-            rows.append(self.status_line(c))
-            old = [] if c.stale else c.panel or []
-            body = "".join(r for i, r in enumerate(rows) if i >= len(old) or old[i] != r)
-            c.panel, c.stale = rows, False
+            rows += self.status_line(c)
+            body = self.differing(rows, [] if c.stale else c.panel or [])
+            c.panel = rows
         else:
             if c.panel is not None:               # an overlay closed: bring back what it covered
                 c.panel, c.stale = None, True
+            bar = self.status_line(c) if c.stale or self.status_dirty else c.status
             if c.stale:
-                body = body_full() + self.status_line(c)
-                c.stale = False
+                body = body_full() + "".join(bar)
             else:
-                body = body_dirty() + (self.status_line(c) if self.status_dirty else "")
+                body = body_dirty() + self.differing(bar, c.status)
         cur = ""
         if cursor and not overlay and cursor[0] < vc and cursor[1] < vr - self.status_h:
             cur = f"\x1b[{cursor[1] + 1};{cursor[0] + 1}H" + ("\x1b[?25h" if show_cursor else "")
@@ -1947,7 +1954,11 @@ class Brain:
         modes_s = "".join(f"\x1b[?{m}l" for m in sorted(c.modes - mw))
         modes_s += "".join(f"\x1b[?{m}h" for m in sorted(mw - c.modes))
         c.modes = mw
-        if overlay and not body and not modes_s:
+        still = not c.stale and cur == c.cursor
+        c.stale, c.cursor = False, cur
+        if not overlay:
+            c.status = bar
+        if still and not body and not modes_s:
             return                                # nothing it shows changed: leave the terminal be
         # ?7l: no autowrap in the client's terminal while attached (the client turns
         # it back on when it leaves). Every row is placed with CUP, so pys never
@@ -1955,6 +1966,11 @@ class Brain:
         # terminal draws wider than wcwidth says, like ⚠️) can't scroll the screen.
         frame = "\x1b[?2026h\x1b[?25l\x1b[?7l" + modes_s + body + cur + "\x1b[?2026l"
         c.writer.write(proto.pack(proto.DATA, 0, frame.encode()))
+
+    @staticmethod
+    def differing(rows: list[str], old: list[str]) -> str:
+        """The rows (each with its place) that aren't what was sent there before."""
+        return "".join(r for i, r in enumerate(rows) if i >= len(old) or old[i] != r)
 
     def broadcast_ctl(self, m: dict) -> None:
         for c in self.clients:
