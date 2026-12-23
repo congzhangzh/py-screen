@@ -175,6 +175,7 @@ set), so the two don't fight. Override with `PREFIX` in the config or `PYS_PREFI
 | `,` | rename the window |
 | `S` | hide / show the widgets on the right of the status line, so the window tabs get the whole line (kept across a reload; `SHOW_WIDGETS = False` in the config starts hidden) |
 | `g` | hide / show the group lines (see [Product groups](#product-groups)) |
+| `W` | watch, read only, what another program runs (see [Watching](#watching-read-only)) |
 | `?` | help: the windows (a digit or a click selects one), these keys, your config's bindings; Space pages when it does not fit |
 | `o` | settings (also a click on ` pys `): see below |
 | `a` | send a literal prefix |
@@ -205,6 +206,7 @@ On by default, like tmux's `mouse on`:
 | click the `▾` after the `+` | the window list (as prefix `"`); a `✕` ends each row: click it once and it asks `close? ✕`, click again and that window closes, the list stays open; any other click or key cancels |
 | click the `?` after the `▾` | this help (as prefix `?`): every key, your bindings, the mouse; a click on a window in it selects that window |
 | click `⊟` / `⊞` after the `?` | hide the group lines / bring them back (as prefix `g`); `⊟` shows with `ADVANCED = True` |
+| click `◉` (with `ADVANCED = True` and a `WATCH`) | the watch list (as prefix `W`) |
 | drag a `│` separator or a caption line | resize the panes on both sides |
 | wheel, touch drag | goes to the pane under the pointer, focused or not: an app that asked for the mouse gets it; a full-screen app that didn't (less, man) gets arrow keys; anything else (a shell, Claude Code) scrolls back through its history (see Scrollback) |
 | Shift+drag | select text in your terminal (most terminals; the mouse is pys's otherwise) |
@@ -321,6 +323,29 @@ windows of your own group with their roles (the first word of a title before a `
 `po-…`, `rel-…`), so a member finds its product owner; `pys-agents --group` and
 `pys-agents where --group` keep to one group. The window list (`F2`) has a Group column.
 
+### Watching, read only
+
+Some programs run agents or jobs out of sight, with no terminal: a chat bot that starts them, a
+scheduler. `WATCH` names such programs; prefix `W` (or `◉`) lists what they run now, and Enter
+or a click shows one in a window of its own, in a group named like its program:
+
+```python
+WATCH = {"jobs": ["my-jobs", "watch"]}   # a name (at most 16 characters): the command
+```
+
+The command answers two things, and pys asks it for nothing else:
+
+| pys runs | It prints |
+|---|---|
+| `my-jobs watch list` | a JSON object per line: `{"id": "7", "name": "nightly tests", "state": "running"}` |
+| `my-jobs watch show 7` | what run 7 has written, then what it writes, until it ends: plain text, colours allowed |
+
+**Read only is enforced, not promised.** Keys, clicks, a paste and `pys send` stop at pys (the
+status line says so); `show` has `/dev/null` as its input and no terminal to read from; and of
+what it prints only text and colours reach the window: no clipboard, title or notification.
+Closing the window (prefix `X`) ends the viewer, never the run. Who can watch: whoever can
+attach to your pys, a guest too, so a program lists nothing you would not show them.
+
 ### Several clients
 
 Attach from as many terminals as you like. Each client has its own view: its own current
@@ -405,7 +430,8 @@ STATUS_LINES = 2                  # rows the window tabs may take; 1 = one row, 
 BUTTONS = True                    # + ▾ ? after " pys "; False gives their room to the tabs
 SLOGAN = True                     # the motto, dim, in the status line's blank space
 GROUPS = True                     # product groups on lines of their own; False: the plain flow
-ADVANCED = False                  # True: a ⊟ button that hides the group lines (prefix g)
+ADVANCED = False                  # True: ⊟ hides the group lines (prefix g), ◉ watches (prefix W)
+WATCH = {"jobs": ["my-jobs", "watch"]}   # programs whose runs you can watch, read only
 CAPTIONS = True                   # the caption line under a window; False: none while it fills
                                   # the screen (its text takes the row), a split keeps them
 FORWARD_NOTIFY = True             # notifications and progress go on to your terminal's tab

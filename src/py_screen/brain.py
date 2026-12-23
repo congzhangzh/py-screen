@@ -25,7 +25,7 @@ from pathlib import Path
 from wcwidth import wcswidth
 
 from . import config as cfgmod
-from . import about, mouse, platform, proto, settings, status, term
+from . import about, mouse, platform, proto, settings, status, term, watch
 from .copymode import Copy
 from .layout import Layout, Pane, Split
 
@@ -98,7 +98,7 @@ HELP = [
     ("x / X", "close the pane / kill the window"),
     ("n / p / ! / v, 0-9", "next / previous / wants you / speaks; by number"),
     ("Space, prefix twice", "toggle to the last window"),
-    ("w  \"  F2", "window list (j k, arrows, digits, Enter, Esc)"),
+    ("w  \"  F2 / W", "window list (j k, Enter, Esc) / watch: read only"),
     (",", "rename the window"),
     ("S / g", "hide or show: the widgets / the group lines"),
     ("a", "send a literal prefix"),
@@ -126,6 +126,7 @@ HELP_TAB = " ? "
 # After them, once the groups take lines of their own (or are hidden): hide them / bring them
 # back. ⊟ ⊞ as a file tree's fold and unfold; Neutral too.
 HIDE_TAB, SHOW_TAB = " ⊟ ", " ⊞ "
+WATCH_TAB = " ◉ "      # what WATCH's programs run, read only; Neutral too
 SMALL_COLS, SMALL_ROWS = 80, 24   # a terminal under either (a phone) keeps its own hide / show
 CLOSE = " ✕ "
 CLOSE_ASK = " close? ✕ "
@@ -135,7 +136,7 @@ MOUSE_HELP = [
     ("click a tab's speaker", "🔊 mutes that window's voice, 🔇 unmutes it"),
     ("click + in the status line", "a new window, in the folder of the one in front"),
     ("click ▾ in the status line", "the window list; ✕ on a row, twice, closes it"),
-    ("click ? / ⊟ in the status line", "this help / hide the groups; ⊞ shows them"),
+    ("click ? / ⊟ in the status line", "this help / hide the groups, ⊞ shows; ◉ watch"),
     ("click pys in the status line", "the settings (as prefix o)"),
     ("drag a border", "resize: a │ separator or a caption line"),
     ("wheel, touch drag", "scroll back the pane under it; arrows for vim, less"),
@@ -239,6 +240,11 @@ class Window:
         return (self.title or self.agent_title or self.term.title
                 or os.path.basename(self.cmd[0]))
 
+    @property
+    def watching(self) -> tuple[str, str] | None:
+        """(source, id) if this window only shows what another program runs: read only."""
+        return watch.of(self.cmd)
+
     def cwd(self) -> str | None:
         return platform.proc_cwd(self.pid)
 
@@ -297,6 +303,9 @@ class Client:
     armed: bool = False           # the prefix was typed
     mode: str | None = None       # None | "list" | "rename" | "resize"
     list_idx: int = 0
+    watch_rows: list = field(default_factory=list)   # the watch list: what the sources run
+    watch_idx: int = 0
+    watch_msg: str = ""           # what it says under them (loading, a source's error)
     list_close: int | None = None  # the window whose ✕ in the list was clicked once
     settings_idx: int = 0         # the settings panel's highlighted row
     settings_msg: str = ""        # what the last change said (where it is kept, or an error)
@@ -347,6 +356,7 @@ class Brain:
         self.state_path = proto.runtime_dir() / "layout.json"
         self.parse_handle: asyncio.Handle | asyncio.TimerHandle | None = None
         self.last_key = 0.0                      # for KEY_GRACE
+        self.typing: Client | None = None        # who typed last (a read-only window tells them)
         self.guard: dict | None = None           # keys held after the focused window ended
         self.parse_next = 0                      # round robin start, so no window starves
         self.redraw: set[int] = set()            # windows whose pane is drawn whole next frame
@@ -1119,6 +1129,8 @@ class Brain:
         # after the name: the config's CAPTION for this window (e.g. where an agent in it
         # really works), else, and until its first update, the folder of its shell
         rest = f" {w.info if w.info is not None else cfgmod.home_path(w.cwd())} " if w else ""
+        if w and w.watching:
+            rest = " ◉ read only: nothing you type reaches it "
         focused = p is self.layout.focus
         a, b = ("\x1b[0;30;43m", "\x1b[0;33;40m") if focused else ("\x1b[0;37;100m", "\x1b[0;90;40m")
         pw = p.w if vc is None else min(p.w, vc - p.x)
@@ -1464,6 +1476,8 @@ class Brain:
             bs.append(SHOW_TAB)
         elif self.cfg.buttons and self.cfg.advanced and h > 1 and self.status_groups():
             bs.append(HIDE_TAB)
+        if self.cfg.buttons and self.cfg.advanced and self.cfg.watch:
+            bs.append(WATCH_TAB)
         for b in bs:
             out.append((b, x))
             x += width(b)
@@ -1582,6 +1596,60 @@ class Brain:
         for y in range(len(rows), area):
             out.append(f"\x1b[{y + 1};1H\x1b[0m{' ' * c.cols}")
         return out
+
+    # ---- watching what another program runs (watch.py) -----------------------------
+    def open_watch(self, c: Client) -> None:
+        """The watch list: what the config's WATCH sources run now. They answer while it is up."""
+        if not self.cfg.watch:
+            self.say(c, "nothing to watch: WATCH in the config names the programs (see the README)")
+            return
+        c.mode, c.watch_rows, c.watch_idx, c.watch_msg = "watch", [], 0, "asking…"
+        self.schedule_render()
+        t = asyncio.get_running_loop().create_task(self.fill_watch(c))
+        self.action_tasks.add(t)
+        t.add_done_callback(self.action_tasks.discard)
+
+    async def fill_watch(self, c: Client) -> None:
+        got = await asyncio.gather(*(watch.listing(k, v) for k, v in self.cfg.watch.items()))
+        c.watch_rows = [r for rows, _ in got for r in rows]
+        errors = [e for _, e in got if e]
+        c.watch_msg = " · ".join(errors) if errors else "" if c.watch_rows else "nothing runs now"
+        self.schedule_render()
+
+    def watch_list(self, c: Client) -> list[str]:
+        area = c.rows - self.status_h
+        c.watch_idx = max(0, min(c.watch_idx, len(c.watch_rows) - 1))
+        sw = max((width(r["source"]) for r in c.watch_rows), default=0) + 2
+        tw = max((width(r["state"]) for r in c.watch_rows), default=0) + 2
+        lines = [(self.title_bar(" watch: read only", c.cols), "\x1b[0;30;46m")]
+        for i, r in enumerate(c.watch_rows):
+            lines.append((f" {fit(r['source'], sw)}{fit(r['state'], tw)}{r['name']}",
+                          "\x1b[0;30;43m" if i == c.watch_idx else "\x1b[0m"))
+        if c.watch_msg:
+            lines.append((f" {c.watch_msg}", "\x1b[0;33m"))
+        lines += [("", ""), (" Enter or a click opens one · q closes", "\x1b[0;90m")]
+        return [f"\x1b[{y + 1};1H{(lines[y][1] or chr(27) + '[0m') if y < len(lines) else chr(27) + '[0m'}"
+                f"{fit(lines[y][0] if y < len(lines) else '', c.cols)}\x1b[0m" for y in range(area)]
+
+    async def watch_open(self, c: Client, i: int) -> None:
+        """Show row i in a read-only window of its source's group, or go to the one that does."""
+        c.mode = None
+        self.schedule_render()
+        if not 0 <= i < len(c.watch_rows):
+            return
+        r = c.watch_rows[i]
+        cmd = self.cfg.watch.get(r["source"])
+        if cmd is None:
+            return
+        wid = next((w.wid for w in self.wins.values()
+                    if w.watching == (r["source"], r["id"])), None)
+        if wid is None:
+            w = await self.spawn(watch.argv(r["source"], r["id"], cmd))
+            w.title = r["name"]
+            self.set_group(w, r["source"])
+            wid = w.wid
+        self.use(c)
+        self.select(wid)
 
     def help_sections(self, c: Client) -> list[list[str]]:
         """The help as sections: the windows first (what you'd switch to), then the keys."""
@@ -1849,9 +1917,10 @@ class Brain:
                     cursor, show_cursor = (f.x + min(fw.copy.x, f.w - 1), f.y + py), True
             elif not fw.scroll and cy >= 0:       # scrolled back: no cursor in the history
                 cursor, show_cursor = (f.x + cx, f.y + cy), not s.cursor_hidden
-        overlay = c.mode in ("list", "help", "settings")
+        overlay = c.mode in ("list", "help", "settings", "watch")
         if overlay:                               # it owns the screen: only its changed rows go out
             rows = (self.window_list(c) if c.mode == "list" else
+                    self.watch_list(c) if c.mode == "watch" else
                     self.settings_screen(c) if c.mode == "settings" else self.help_screen(c))
             rows.append(self.status_line(c))
             old = [] if c.stale else c.panel or []
@@ -2043,6 +2112,14 @@ class Brain:
         if self.clients:
             self.schedule_render()
 
+    def to_window(self, w: Window, data: bytes) -> bool:
+        """Input for w's program, the only way there: keys, clicks, a paste, `pys send`. A
+        watch window takes none (False)."""
+        if w.watching:
+            return False
+        self.to_keeper(proto.pack(proto.DATA, w.wid, data))
+        return True
+
     def send_keys(self, data: bytes) -> None:
         if data and self.current is not None:
             w = self.wins.get(self.current)
@@ -2050,12 +2127,14 @@ class Brain:
                 w.scroll = 0
                 self.redraw.add(w.wid)
                 self.schedule_render()
-            self.to_keeper(proto.pack(proto.DATA, self.current, data))
+            if w and not self.to_window(w, data) and (c := self.typing or self.lead()):
+                self.say(c, f"window {w.wid} is read only: it shows what {w.watching[0]} runs")
 
     async def keys(self, c: Client, data: bytes) -> None:
         if self.held_key(data):
             return
         self.last_key = time.monotonic()
+        self.typing = c
         self.activate(c)          # first, so a click's coordinates are in c's layout
         try:
             if mouse.has_report(data):
@@ -2074,12 +2153,12 @@ class Brain:
     def to_pane(self, p: Pane, ev: mouse.Event) -> bool:
         """Give ev to p's app in p's coordinates, if the app takes that kind of event."""
         w = self.wins.get(p.wid) if p.wid is not None else None
-        if not w or not mouse.accepts(mouse.level(w.term.mode), ev):
+        if not w or w.watching or not mouse.accepts(mouse.level(w.term.mode), ev):
             return False
         x = min(max(ev.x - p.x, 0), p.w - 1)
         y = min(max(ev.y - p.y, 0), p.text_h - 1) + p.off
         sgr = w.term.mode(mouse.SGR)
-        self.to_keeper(proto.pack(proto.DATA, w.wid, mouse.encode(ev, x, y, sgr)))
+        self.to_window(w, mouse.encode(ev, x, y, sgr))
         return True
 
     def focus_pane(self, p: Pane) -> None:
@@ -2133,7 +2212,7 @@ class Brain:
             return
         app_keys = w.term.mode(1)      # DECCKM: the app wants ESC O A
         key = (b"\x1bO" if app_keys else b"\x1b[") + (b"A" if up else b"B")
-        self.to_keeper(proto.pack(proto.DATA, w.wid, key * WHEEL_LINES))
+        self.to_window(w, key * WHEEL_LINES)
 
     async def on_mouse(self, c: Client, ev: mouse.Event) -> None:
         if c.mode == "settings":                  # a click on a row changes it; off: close
@@ -2149,6 +2228,17 @@ class Brain:
                         self.change_setting(c, i, settings.nudge(key, getattr(self.cfg, fieldname), d))
                     else:
                         self.change_setting(c, i)
+                else:
+                    c.mode = None
+            self.schedule_render()
+            return
+        if c.mode == "watch":
+            if ev.wheel:
+                if not ev.release:
+                    c.watch_idx += -1 if ev.button == 0 else 1
+            elif ev.press:
+                if 1 <= ev.y <= len(c.watch_rows):
+                    await self.watch_open(c, ev.y - 1)
                 else:
                     c.mode = None
             self.schedule_render()
@@ -2257,6 +2347,8 @@ class Brain:
                     self.schedule_render()
                 elif ev.button == 0 and b in (HIDE_TAB, SHOW_TAB):
                     self.toggle_groups(c)
+                elif ev.button == 0 and b == WATCH_TAB:
+                    self.open_watch(c)
                 return
         if self.folded and ev.button == 0 and any(      # " +4 ": the windows left out
                 x <= ev.x < x + width(text) for text, _, x, _ in labels):
@@ -2406,6 +2498,8 @@ class Brain:
             self.schedule_render()
         elif key == "g":
             self.toggle_groups(c)
+        elif key == "W":
+            self.open_watch(c)
         elif key == "n":
             self.step(1)
         elif key == "!":
@@ -2534,6 +2628,17 @@ class Brain:
                 c.mode = None
             self.schedule_render()
             return
+        if c.mode == "watch":
+            if data in UP:
+                c.watch_idx = max(0, c.watch_idx - 1)
+            elif data in DOWN:
+                c.watch_idx += 1                  # watch_list keeps it in range
+            elif data in (b"\r", b"\n"):
+                await self.watch_open(c, c.watch_idx)
+            elif data in (b"\x1b", b"q", bytes([c.prefix])):
+                c.mode = None
+            self.schedule_render()
+            return
         if c.mode == "help":                     # Space pages; a digit selects; others close
             if data in (b" ", *DOWN) and self.help_pages(c) > 1:
                 c.help_page += 1
@@ -2621,6 +2726,7 @@ class Brain:
                                  "history": w.term.history, "copy": w.copy is not None,
                                  "attn": w.attn, "attn_why": w.attn_why or None,
                                  "attn_at": w.attn_at or None, "group": w.group,
+                                 "watching": ":".join(w.watching) if w.watching else None,
                                  "progress": list(w.progress) if w.progress else None,
                                  "status": {k: s.state for k, s in w.statuses.items()},
                                  "size": [w.term.columns, w.term.lines]}
@@ -2628,7 +2734,10 @@ class Brain:
                     "panes": [{"wid": p.wid, "x": p.x, "y": p.y, "w": p.w, "h": p.h,
                                "focus": p is self.layout.focus} for p in self.layout.panes()]}
         if cmd == "send":
-            self.to_keeper(proto.pack(proto.DATA, m["wid"], m["text"].encode()))
+            w = self.wins.get(m["wid"])
+            if w and not self.to_window(w, m["text"].encode()):
+                return {"ok": False, "error": f"window {w.wid} is read only: it shows what "
+                        f"{w.watching[0]} runs"}
             return {"ok": True}
         if cmd == "title":
             w = self.wins.get(m.get("wid"))

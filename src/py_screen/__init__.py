@@ -78,6 +78,10 @@ def new_env(pairs: list[str]) -> dict:
 
 
 def main() -> None:
+    if sys.argv[1:2] == ["_watch"]:              # a watch window's own command (watch.py)
+        from . import watch
+        utf8_pipes()
+        sys.exit(watch.main(sys.argv[2:]))
     p = argparse.ArgumentParser(prog="pys", description="py-screen: a terminal workspace")
     sub = p.add_subparsers(dest="cmd")
     at = sub.add_parser("attach", help="attach, starting the server if needed (default)",

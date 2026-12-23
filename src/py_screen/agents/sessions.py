@@ -142,6 +142,8 @@ def cmd_save(a) -> int:
     kids, keys = procs.children_map(), keep_env()
     wins = []
     for w in info["windows"]:
+        if w.get("watching"):                     # only shows another program's run: that is
+            continue                              # not ours to bring back
         agent, fg = agent_in(w["pid"], kids, keys)
         cwd = procs.cwd(w["pid"]) or w.get("cwd")
         wins.append({

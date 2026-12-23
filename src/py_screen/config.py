@@ -26,7 +26,10 @@ Read by every brain start, so `pys reload` (C-a R) applies an edit. Example:
     GROUPS = True                             # product groups (pys group) on lines of their
                                               # own; False: one flow of tabs, as without them
     ADVANCED = False                          # True: ⊟ after the ?, which hides the group
-                                              # lines (prefix g does it either way)
+                                              # lines (prefix g does it either way), and ◉,
+                                              # which lists what WATCH's programs run
+    WATCH = {"jobs": ["my-jobs", "watch"]}    # programs whose runs you can watch, read only
+                                              # (prefix W); see the README
     FORWARD_NOTIFY = True                     # a window's notifications (OSC 9, 777) and its
                                               # progress (OSC 9;4) go on to your terminal
                                               # (Ghostty's tab dot and bar); False: pys only
@@ -51,6 +54,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import platform
+from . import watch as watchmod
 
 # an escape sequence first: else the bare ESC alone matches and leaves "[31m" behind
 _CTRL = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|[\x00-\x1f\x7f]")
@@ -161,6 +165,7 @@ class Config:
     captions: bool = True         # a lone pane's caption line; False: its text takes the row
     forward_notify: bool = True   # notifications and progress go on to the outer terminal
     origin: dict = field(default_factory=dict)   # panel key → the file that set it
+    watch: dict[str, list[str]] = field(default_factory=dict)   # WATCH: source → its command
     on_change: list[str] | None = None   # argv run after windows change and before a kill
     kill_hook_timeout: float = KILL_HOOK_TIMEOUT
     sessions_keep_env: list[str] = field(default_factory=list)   # for pys-sessions only
@@ -271,6 +276,13 @@ def load_config() -> Config:
         cfg.status_lines = max(1, int(ns.get("STATUS_LINES", STATUS_LINES)))
     except (TypeError, ValueError):
         cfg.error = "config error: STATUS_LINES"
+    watch = ns.get("WATCH", {})
+    if isinstance(watch, dict) and all(
+            isinstance(k, str) and watchmod.SOURCE.fullmatch(k) and isinstance(v, (list, tuple))
+            and v and all(isinstance(a, str) for a in v) for k, v in watch.items()):
+        cfg.watch = {k: [os.path.expanduser(v[0]), *v[1:]] for k, v in watch.items()}
+    else:
+        cfg.error = "config error: WATCH"
     hook = ns.get("ON_CHANGE")
     if isinstance(hook, str):
         hook = [hook]
