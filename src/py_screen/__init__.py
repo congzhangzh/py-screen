@@ -83,6 +83,7 @@ def main() -> None:
         utf8_pipes()
         sys.exit(watch.main(sys.argv[2:]))
     p = argparse.ArgumentParser(prog="pys", description="py-screen: a terminal workspace")
+    p.add_argument("--version", action="store_true", help="which py-screen this is")
     sub = p.add_subparsers(dest="cmd")
     at = sub.add_parser("attach", help="attach, starting the server if needed (default)",
                         description="Every client has its own current window and splits. The "
@@ -177,11 +178,39 @@ def main() -> None:
                         "snapshots, skills, the hook that tells each claude it is in pys); "
                         "a dry run without --yes")
     su.add_argument("--yes", action="store_true", help="do it")
+    up = sub.add_parser("update", help="look for a newer py-screen, show it, and install it if "
+                        "you say so",
+                        description="Read PyPI's public list, show the installed and the newest "
+                        "version and what is new, and ask. On yes: check who built the package "
+                        "(its signature), install it with uv, and compare what was installed. "
+                        "Your windows stay; prefix R loads it. A pys that uv didn't install is "
+                        "never touched: it says what to run.")
+    um = up.add_mutually_exclusive_group()
+    um.add_argument("--check", action="store_true", help="only look")
+    um.add_argument("--back", action="store_true", help="go back to the version before")
+    up.add_argument("--yes", action="store_true", help="don't ask")
+    up.add_argument("--window", action="store_true", help=argparse.SUPPRESS)
+    sub.add_parser("files", help="every file and folder pys uses on this machine, and what "
+                   "each is")
+    sub.add_parser("_update_look")
     sub.add_parser("_keeper")
     sub.add_parser("_brain")
     a = p.parse_args()
     utf8_pipes()     # the server log too: the keeper and brain write it as stderr
 
+    if a.version:
+        from . import about
+        print(f"py-screen {about.version()}")
+        return
+    if a.cmd in ("update", "_update_look"):
+        from . import update
+        sys.exit(update.quiet_look() if a.cmd == "_update_look" else
+                 update.main(a.check, a.yes, a.back, a.window))
+    if a.cmd == "files":
+        from . import settings
+        for state, kind, where, what in settings.files() + settings.data_files():
+            print(f"{state} {kind:<8} {where}\n             {what}")
+        return
     if a.cmd == "setup":                         # the agent tools, imported only here
         from .agents import setup
         sys.exit(setup.main(["--yes"] if a.yes else []))

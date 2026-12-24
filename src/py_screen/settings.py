@@ -35,6 +35,7 @@ ROWS: list[tuple[str, str, str, tuple]] = [
      "notifications and progress on to your terminal's tab", (True, False)),
     ("OUTPUT_FPS", "output_fps",
      "updates a second while you don't type (60: all)", (2, 3, 5, 10, 60)),
+    ("UPDATE_CHECK", "update_check", "look for a new version once a day (asks PyPI)", (True, False)),
 ]
 KEYS = [r[0] for r in ROWS]
 
@@ -175,3 +176,20 @@ def files() -> list[tuple[str, str, str, str]]:
     out.append(("✓", "program", home(str(pkg)), "this pys's code"))
     out.append(("✓", "python", home(sys.executable), "runs it"))
     return out
+
+
+def data_files() -> list[tuple[str, str, str, str]]:
+    """What pys itself writes while it runs, for `pys files` (as files(): · is a place that
+    isn't there yet, which is no fault)."""
+    from . import mail, proto, update
+    from .agents import sessions
+    run = proto.runtime_dir_path()
+    rows = [("running", run, "this session's sockets and layout; gone with it"),
+            ("log", run / "server.log", "what the server says; kept short by itself"),
+            ("record", sessions.records_dir(), "one small file per server: its windows, to "
+             "bring them back"),
+            ("saved", sessions.state_dir(), "pys-sessions' snapshots of the windows"),
+            ("messages", mail.box(), "messages held for agents that are not running"),
+            ("update", update.state_path(), "when it last looked for a new version")]
+    return [("✓" if p.exists() else "·", kind, config.home_path(str(p)), what)
+            for kind, p, what in rows]

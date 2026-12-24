@@ -367,7 +367,7 @@ a normal client gave it) back as soon as no guest shows it any more, shown or no
 Prefix `o`, or a click on ` pys `, opens the settings: the buttons (`BUTTONS`), the status
 rows the tabs may take (`STATUS_LINES`), the widgets (`SHOW_WIDGETS`), the mouse
 (`MOUSE`), the motto (`SLOGAN`), the product lines (`GROUPS`) and the caption line under a
-window (`CAPTIONS`) and what goes on to your terminal's tab (`FORWARD_NOTIFY`), and how often output is drawn while you don't type (`OUTPUT_FPS`), each with its value and where it comes from (default, config.py, set here). A
+window (`CAPTIONS`) and what goes on to your terminal's tab (`FORWARD_NOTIFY`), how often output is drawn while you don't type (`OUTPUT_FPS`), and the daily look for a new version (`UPDATE_CHECK`), each with its value and where it comes from (default, config.py, set here). A
 click or Enter on a row changes it at once (the next value, round to the first); the status
 rows, 1 to 5, are a stepper, `− 2 +`: a click on `−` or `+`, `←` `→`, `-` `+` or a digit sets them
 (more than 5 in `config.py`, if you want). It keeps what you set in
@@ -428,6 +428,7 @@ MOUSE = True                      # False: plain drags select text in the termin
 SCROLLBACK = 5000                 # rows of history per window; 0 = none
 OUTPUT_FPS = 3                    # how often a second what programs print by themselves is
                                   # drawn (after a key or a click: at once); 60 = always at once
+UPDATE_CHECK = False              # True: ask PyPI once a day for a newer pys (⇡ says there is one)
 STATUS_LINES = 2                  # rows the window tabs may take; 1 = one row, as before
                                   # (the settings offer 1 to 5; any number works here)
 BUTTONS = True                    # + ▾ ? after " pys "; False gives their room to the tabs
@@ -748,6 +749,26 @@ the wheel for your system:
 ```bash
 uv tool install --python 3.14 py-screen   # the command is pys
 ```
+
+**Updating:** `pys update` shows the installed and the newest version and what is new, and asks
+(`--check` only looks, `--yes` doesn't ask, `--back` returns to the version before). Your windows
+and what runs in them stay; prefix `R` loads the new code. On a yes it first checks the new
+package's signature: built by this repository's release workflow, from this repository, and
+unchanged since; then uv installs it, and pys compares what was installed with what it checked. If
+anything doesn't fit, nothing changes, or the old version goes back in place. That proves who
+built it, not that it is free of mistakes, and it doesn't cover the two small packages pys needs
+(pyte, wcwidth). It replaces only a pys that `uv tool install` put there, on Linux and macOS; for
+any other (pip, a bundle, a source folder, Windows) it says what to run. By hand:
+`uv tool install --python 3.14 py-screen@latest`.
+
+**Looking by itself is off.** Turn it on in the settings (prefix `o`), or with
+`UPDATE_CHECK = True`: once a day pys asks PyPI for the list of versions, and a small `⇡` before
+the `?` says there is a newer one; a click opens `pys update`, which asks. While it is off, pys
+contacts nobody. PyPI (and GitHub, for the lines on what is new) see what any web server sees,
+your internet address; pys sends nothing about you or your machine.
+
+**What pys keeps on your machine:** `pys files` lists every file and folder it uses, and what each
+is.
 
 The import is `py_screen` and the command `pys`. Until 20261109.2 the package was
 `py-screen-mux` (an older `pyscreen` held the name); that name is no longer on PyPI, so

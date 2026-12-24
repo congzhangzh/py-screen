@@ -96,7 +96,7 @@ def test_the_panel_changes_and_keeps_a_setting(tmp_path):
     cfg.write_text("STATUS_LINES = 2\n", encoding="utf-8")
     sess = Session("settings")
     sess.env["PYS_CONFIG"] = str(cfg)
-    t = Term(PYS + ["attach"], sess.env, 100, 21)
+    t = Term(PYS + ["attach"], sess.env, 100, 28)
     kept = tmp_path / "config.d" / settings.FILE
     try:
         t.wait_for("$ ")
@@ -109,7 +109,7 @@ def test_the_panel_changes_and_keeps_a_setting(tmp_path):
         assert len(ends) == 1, rows                       # every value ends in one column
         assert " Files pys uses" in t.text() and "✓ config" in t.text()
         assert re.search(r"(dev|\d{8}\.\d+) · [0-9a-f]{7}", t.text().splitlines()[0])  # version
-        assert " rule " in t.text()                     # the panel is cut at 21 rows; the
+        assert " rule " in t.text()                     # a short panel is cut; the
         # whole list is test_the_files_list's
         t.send(b"\r")                                     # row 1: the buttons, off
         wait(lambda: kept.exists() and "BUTTONS = False" in kept.read_text(encoding="utf-8"),
@@ -118,7 +118,7 @@ def test_the_panel_changes_and_keeps_a_setting(tmp_path):
         t.send(b"q")
         wait(lambda: t.text().splitlines()[-1].startswith(" pys  0* sh"), what=lambda: t.text())
 
-        click(t, 2, 20)                                   # a click on " pys " opens it too
+        click(t, 2, 27)                                   # a click on " pys " opens it too
         t.wait_for(" py-screen settings")
         y = settings.KEYS.index("STATUS_LINES") + 2
         click(t, 10, y)                                   # a click on the row: 2 -> 3

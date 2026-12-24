@@ -62,6 +62,7 @@ KEY_GRACE = 0.1                  # after a key, hidden windows wait this long: n
 # each one to the pane under the pointer (see mouse.py and Brain.on_mouse).
 SYNC_MODES = (1, 2004)
 TITLE_MAX = 200                  # characters kept of a `pys title`
+UPDATE_EVERY = 600.0             # seconds between checks that the daily look is due
 OWNER_EVERY = 2.0                # seconds between checks that an agent title's owner runs
 CHANGE_DELAY = 2.0               # seconds from a window change to the server record and
                                  # ON_CHANGE: a burst (a reload, a split) gives one run
@@ -135,6 +136,7 @@ HELP_TAB = " ? "
 # With ADVANCED, before the ? (which stays the last one, where you look for help): hide the
 # group lines / bring them back, ⊟ ⊞ as a file tree's fold and unfold; Neutral too.
 HIDE_TAB, SHOW_TAB = " ⊟ ", " ⊞ "
+UPDATE_TAB = " ⇡ "     # a newer pys is out (UPDATE_CHECK, off by default); Neutral too
 WATCH_TAB = " ◉ "      # what WATCH's programs run, read only; Neutral too
 SMALL_COLS, SMALL_ROWS = 80, 24   # a terminal under either (a phone) keeps its own hide / show
 CLOSE = " ✕ "
@@ -362,6 +364,8 @@ class Brain:
         self.last_render = 0.0
         self.last_output = 0.0                   # when a shown window's output was last parsed
         self.status_dirty = True
+        self.update_to: str | None = None        # the newer release ⇡ stands for
+        self.update_wake = asyncio.Event()       # UPDATE_CHECK was turned on or off
         self.done = asyncio.Event()
         self.exit_code = 0
         self.ready = asyncio.Event()             # replay from the keeper finished
@@ -1511,7 +1515,8 @@ class Brain:
         is not False (you know the keys and want the room for the tabs). ? is always the last.
         Only with ADVANCED, before it: ⊟ hides the group lines, where there are any, ⊞ brings
         them back (also with BUTTONS = False), ◉ lists what WATCH's programs run. Without
-        it prefix g brings them back, and so does turning ADVANCED off in the settings."""
+        it prefix g brings them back, and so does turning ADVANCED off in the settings. ⇡ says
+        a newer pys is out, only with UPDATE_CHECK, which is off until you turn it on."""
         out, x = [], 5
         if not self.cfg.mouse:
             return out
@@ -1523,6 +1528,8 @@ class Brain:
             bs.append(HIDE_TAB)
         if advanced and buttons and self.cfg.watch:
             bs.append(WATCH_TAB)
+        if self.update_to:
+            bs.append(UPDATE_TAB)
         if buttons:
             bs.append(HELP_TAB)
         for b in bs:
@@ -1871,6 +1878,8 @@ class Brain:
         except OSError as e:
             c.settings_msg = f"{key} = {value!r} for now; not kept: {e}"
             log(f"settings: {c.settings_msg}")
+        if key == "UPDATE_CHECK":
+            self.update_wake.set()
         if key == "MOUSE" and not value:
             c.settings_msg += " · the mouse is off: Enter on this row turns it on"
         self.fit_status()
@@ -2063,6 +2072,35 @@ class Brain:
                 if self.clients:
                     self.schedule_render()
             await asyncio.sleep(wd.every)
+
+    async def update_loop(self) -> None:
+        """With UPDATE_CHECK, look once a day for a newer pys, in a process of its own (the net
+        never holds the brain up), and show ⇡ while there is one. Without it, contact nobody."""
+        from . import update
+        have: str | None = None
+        while True:
+            self.update_wake.clear()
+            to = None
+            if self.cfg.update_check:
+                have = have or await asyncio.to_thread(update.running)
+                if update.due():
+                    try:
+                        p = await asyncio.create_subprocess_exec(
+                            *update.command("_update_look"),
+                            stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL)
+                        await p.wait()
+                    except OSError as e:
+                        log(f"update look: {e}")
+                newest = update.state().get("newest")
+                to = newest if self.cfg.update_check and update.newer(newest, have) else None
+            if to != self.update_to:
+                self.update_to, self.status_dirty = to, True
+                if self.clients:
+                    self.schedule_render()
+            try:
+                await asyncio.wait_for(self.update_wake.wait(), UPDATE_EVERY)
+            except asyncio.TimeoutError:
+                pass
 
     async def caption_loop(self, cap) -> None:
         """CAPTION: one text per shown window, after its name on the caption line. Every
@@ -2409,6 +2447,11 @@ class Brain:
                     self.toggle_groups(c)
                 elif ev.button == 0 and b == WATCH_TAB:
                     self.open_watch(c)
+                elif ev.button == 0 and b == UPDATE_TAB:
+                    from . import update                   # it asks there; the click
+                    # itself installs nothing
+                    w = await self.spawn(update.command("update", "--window"))
+                    self.select(w.wid)
                 return
         if self.folded and ev.button == 0 and any(      # " +4 ": the windows left out
                 x <= ev.x < x + width(text) for text, _, x, _ in labels):
@@ -3068,6 +3111,7 @@ class Brain:
         server = await platform.serve(proto.brain_sock(), self.on_conn, limit=1 << 20)
         widget_tasks = [loop.create_task(self.widget_loop(wd)) for wd in self.cfg.widgets]
         widget_tasks.append(loop.create_task(self.owner_loop()))
+        widget_tasks.append(loop.create_task(self.update_loop()))
         if self.cfg.caption is not None:
             widget_tasks.append(loop.create_task(self.caption_loop(self.cfg.caption)))
         log("up, pid", os.getpid())

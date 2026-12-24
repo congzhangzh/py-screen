@@ -36,6 +36,9 @@ Read by every brain start, so `pys reload` (C-a R) applies an edit. Example:
     OUTPUT_FPS = 3                            # how often a second what programs print by
                                               # themselves is drawn; after a key or a click
                                               # all is drawn at once. 60: always at once
+    UPDATE_CHECK = False                      # True: ask PyPI once a day for a newer pys; ⇡
+                                              # in the status line says there is one
+                                              # (`pys update` asks and installs, any time)
     STATUS_LINES = 2                          # the window tabs wrap onto up to this many
                                               # status rows, only while one doesn't hold them
     ON_CHANGE = ["pys-sessions", "save", "--quiet"]   # run after windows change and
@@ -162,6 +165,7 @@ class Config:
     scrollback: int = SCROLLBACK
     show_widgets: bool = True     # the status line's right side; prefix S toggles it
     output_fps: int = OUTPUT_FPS
+    update_check: bool = False
     status_lines: int = STATUS_LINES   # at most this many status rows, more only if needed
     buttons: bool = True          # + ▾ ? after " pys " (with the mouse on)
     slogan: bool = True           # the motto, dim, in the status line's blank space
@@ -271,6 +275,7 @@ def load_config() -> Config:
     cfg.slogan = bool(ns.get("SLOGAN", True))
     cfg.groups = bool(ns.get("GROUPS", True))
     cfg.advanced = bool(ns.get("ADVANCED", False))
+    cfg.update_check = ns.get("UPDATE_CHECK", False) is True     # only a plain True: it asks the net
     cfg.captions = bool(ns.get("CAPTIONS", True))
     cfg.forward_notify = bool(ns.get("FORWARD_NOTIFY", True))
     try:

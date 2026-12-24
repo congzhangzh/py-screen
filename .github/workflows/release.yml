@@ -407,9 +407,9 @@ jobs:
             echo
             echo "**Install** (needs [uv](https://docs.astral.sh/uv/); it fetches Python 3.14 if missing; the command is \`pys\`):"
             echo '```'
-            echo "uv tool install py-screen==$VERSION"
+            echo "uv tool install --python 3.14 py-screen@latest"
             echo '```'
-            echo "from [PyPI](https://pypi.org/project/py-screen/$VERSION/), which picks the wheel for your system, or one of these files:"
+            echo "or \`pys update\` in a pys that has it. It comes from [PyPI](https://pypi.org/project/py-screen/$VERSION/), which picks the wheel for your system, or one of these files:"
             echo
             echo "| System | Install |"
             echo "|---|---|"
