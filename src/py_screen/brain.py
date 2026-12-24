@@ -132,8 +132,8 @@ GROUP_RE = re.compile(rf"[A-Za-z0-9][A-Za-z0-9._-]{{0,{GROUP_MAX - 1}}}")
 GROUP_COLORS = (36, 35, 32, 34, 33)   # a group's name on the status line, bold: by its name
 LIST_TAB = " ▾ "
 HELP_TAB = " ? "
-# After them, once the groups take lines of their own (or are hidden): hide them / bring them
-# back. ⊟ ⊞ as a file tree's fold and unfold; Neutral too.
+# With ADVANCED, before the ? (which stays the last one, where you look for help): hide the
+# group lines / bring them back, ⊟ ⊞ as a file tree's fold and unfold; Neutral too.
 HIDE_TAB, SHOW_TAB = " ⊟ ", " ⊞ "
 WATCH_TAB = " ◉ "      # what WATCH's programs run, read only; Neutral too
 SMALL_COLS, SMALL_ROWS = 80, 24   # a terminal under either (a phone) keeps its own hide / show
@@ -1508,19 +1508,23 @@ class Brain:
     def status_buttons(self, h: int) -> list[tuple[str, int]]:
         """The buttons after " pys " on a status line of h rows: (label, start column). Only
         while the mouse is on (a button you can't click would only take room) and BUTTONS
-        is not False (you know the keys and want the room for the tabs). With ADVANCED the
-        last one hides the group lines, where there are any; while they are hidden ⊞ always
-        shows, whatever the settings: the way back is never out of sight."""
+        is not False (you know the keys and want the room for the tabs). ? is always the last.
+        Only with ADVANCED, before it: ⊟ hides the group lines, where there are any, ⊞ brings
+        them back (also with BUTTONS = False), ◉ lists what WATCH's programs run. Without
+        it prefix g brings them back, and so does turning ADVANCED off in the settings."""
         out, x = [], 5
         if not self.cfg.mouse:
             return out
-        bs = [NEW_TAB, LIST_TAB, HELP_TAB] if self.cfg.buttons else []
-        if self.folded:
+        buttons, advanced = self.cfg.buttons, self.cfg.advanced
+        bs = [NEW_TAB, LIST_TAB] if buttons else []
+        if advanced and self.folded:
             bs.append(SHOW_TAB)
-        elif self.cfg.buttons and self.cfg.advanced and h > 1 and self.status_groups():
+        elif advanced and buttons and h > 1 and self.status_groups():
             bs.append(HIDE_TAB)
-        if self.cfg.buttons and self.cfg.advanced and self.cfg.watch:
+        if advanced and buttons and self.cfg.watch:
             bs.append(WATCH_TAB)
+        if buttons:
+            bs.append(HELP_TAB)
         for b in bs:
             out.append((b, x))
             x += width(b)
@@ -1856,6 +1860,8 @@ class Brain:
             self.widgets_shown = None             # prefix S's choice gives way to this one
         if key in ("STATUS_LINES", "GROUPS"):
             self.shrink_all()                     # fewer rows may be allowed now
+        if key == "ADVANCED" and not value:       # ⊞ goes with it: no terminal without keys
+            self.hidden = dict.fromkeys(self.hidden, False)    # (a phone) keeps them hidden
         try:
             values = settings.read()
             values[key] = value

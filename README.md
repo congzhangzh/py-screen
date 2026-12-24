@@ -205,7 +205,7 @@ On by default, like tmux's `mouse on`:
 | click the `+` after ` pys ` | open a new window in the folder of the one in front (as prefix `c`); shown only while the mouse is on |
 | click the `▾` after the `+` | the window list (as prefix `"`); a `✕` ends each row: click it once and it asks `close? ✕`, click again and that window closes, the list stays open; any other click or key cancels |
 | click the `?` after the `▾` | this help (as prefix `?`): every key, your bindings, the mouse; a click on a window in it selects that window |
-| click `⊟` / `⊞` after the `?` | hide the group lines / bring them back (as prefix `g`); `⊟` shows with `ADVANCED = True` |
+| click `⊟` / `⊞` before the `?` (with `ADVANCED = True`) | hide the group lines / bring them back (as prefix `g`) |
 | click `◉` (with `ADVANCED = True` and a `WATCH`) | the watch list (as prefix `W`) |
 | drag a `│` separator or a caption line | resize the panes on both sides |
 | wheel, touch drag | goes to the pane under the pointer, focused or not: an app that asked for the mouse gets it; a full-screen app that didn't (less, man) gets arrow keys; anything else (a shell, Claude Code) scrolls back through its history (see Scrollback) |
@@ -307,14 +307,15 @@ doesn't use groups or wants the rows: the plain flow of tabs, as without groups;
 window keeps its group, so `pys-agents team` still works.
 
 **Hidden, one tap away.** On a phone the lines of many groups can take most of the screen. Prefix
-`g` hides them, and so does the `⊟` after the `?` once `ADVANCED = True` (a row in the
-settings). One row stays: the window in front, those you'd miss (red, a voice, green; `+4`
-counts what doesn't fit and opens the window list) and the widgets. `⊞` or prefix `g` brings
-them back. A small terminal (under 80 columns or 24 rows) and a large one each keep their own
-choice, also across a reload, so hiding them on the phone leaves the desktop as it is.
+`g` hides them, and so does the `⊟` before the `?` once `ADVANCED = True` (a row in the
+settings; turning it off there brings them back). One row stays: the window in front, those
+you'd miss (red, a voice, green; `+4` counts what doesn't fit and opens the window list) and
+the widgets. Prefix `g`, or `⊞` with `ADVANCED = True`, brings them back. A small terminal
+(under 80 columns or 24 rows) and a large one each keep their own choice, also across a
+reload, so hiding them on the phone leaves the desktop as it is.
 
 ```
- pys  +  ▾  ?  ⊞  7* product-b-po-g8 free  3!  6!  +4
+ pys  +  ▾  ⊞  ?  7* product-b-po-g8 free  3!  6!  +4
 ```
 
 It grows as soon as a tab would not fit whole and goes back only when a window opens or

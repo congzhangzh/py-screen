@@ -25,7 +25,7 @@ Read by every brain start, so `pys reload` (C-a R) applies an edit. Example:
                                               # while it fills the screen (a split keeps them)
     GROUPS = True                             # product groups (pys group) on lines of their
                                               # own; False: one flow of tabs, as without them
-    ADVANCED = False                          # True: ⊟ after the ?, which hides the group
+    ADVANCED = False                          # True: ⊟ before the ?, which hides the group
                                               # lines (prefix g does it either way), and ◉,
                                               # which lists what WATCH's programs run
     WATCH = {"jobs": ["my-jobs", "watch"]}    # programs whose runs you can watch, read only

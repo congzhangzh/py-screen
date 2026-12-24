@@ -289,7 +289,7 @@ BIND = {
 # BUTTONS = True       # False: no + ▾ ? after " pys " (you know the keys); the room goes
 #                      # to the window tabs. Clicks on a tab work as before
 # SLOGAN = True        # False: no motto, dim, in the status line's blank space
-# ADVANCED = False     # True: a ⊟ after the ?, which hides the group lines and brings them
+# ADVANCED = False     # True: a ⊟ before the ?, which hides the group lines and brings them
 #                      # back (prefix g does it either way)
 # WATCH = {"jobs": ["my-jobs", "watch"]}   # prefix W: watch, read only, what a program runs
 #                      # out of sight; it answers `list` and `show <id>` (the README says how)

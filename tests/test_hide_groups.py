@@ -9,6 +9,7 @@ import sys
 import pytest
 
 from harness import PYS, Session, Term
+from py_screen import settings
 from test_groups import ls, three_windows
 from test_mouse import click, wait
 
@@ -49,7 +50,7 @@ def test_the_button_on_a_phone(tmp_path):
         t.wait_for("$ ")
         wids = many(sess)
         wait(lambda: rows(sess) == [7], what=lambda: t.text())
-        assert last(t).startswith(" pys  +  ▾  ?  ⊟ ")
+        assert last(t).startswith(" pys  +  ▾  ⊟  ?  ")
         click(t, last(t).index("⊟"), PHONE[1] - 1)
         wait(lambda: rows(sess) == [1], what=lambda: t.text())
         t.wait_until(lambda s: "⊞" in s and "product-a" not in s)
@@ -70,6 +71,29 @@ def test_the_button_on_a_phone(tmp_path):
         sess.kill()
 
 
+def test_turning_advanced_off_brings_the_groups_back(tmp_path):
+    """⊞ goes with ADVANCED, and a phone may have no prefix key: its groups must not stay hidden."""
+    sess = Session("hideadv")
+    config(sess, tmp_path, "ADVANCED = True\n")
+    t = Term(PYS + ["attach"], sess.env, *PHONE)
+    try:
+        t.wait_for("$ ")
+        many(sess)
+        wait(lambda: rows(sess) == [7], what=lambda: t.text())
+        click(t, last(t).index("⊟"), PHONE[1] - 1)
+        wait(lambda: rows(sess) == [1], what=lambda: t.text())
+        click(t, 2, PHONE[1] - 1)                           # " pys ": the settings
+        t.wait_for(" py-screen settings")
+        click(t, 4, settings.KEYS.index("ADVANCED") + 2)
+        wait(lambda: rows(sess) == [7], what=lambda: t.text())
+        t.send(b"q")
+        t.wait_until(lambda s: "product-a" in s and s.splitlines()[-1].startswith(" pys  +  ▾  ?  ")
+                     and "⊟" not in s and "⊞" not in s)
+    finally:
+        t.close()
+        sess.kill()
+
+
 def test_what_wants_you_stays_red_first_and_the_rest_is_counted(tmp_path):
     sess = Session("hidewant")
     config(sess, tmp_path, "")
@@ -81,7 +105,7 @@ def test_what_wants_you_stays_red_first_and_the_rest_is_counted(tmp_path):
         assert "⊟" not in t.text()                          # not ADVANCED: the key only
         t.send(b"\x1dg")
         wait(lambda: rows(sess) == [1], what=lambda: t.text())
-        t.wait_for("⊞")                                     # the way back shows all the same
+        assert last(t).startswith(" pys  +  ▾  ?  ") and "⊞" not in last(t)
         for w in wids[1:5]:
             sess.pys("attn", "done", "--wid", str(w))
         sess.pys("attn", "ask", "--wid", str(wids[5]))

@@ -86,6 +86,7 @@ def test_watch_a_run_read_only(source):
     try:
         t.wait_for("$ ")
         row = t.text().splitlines()[-1]
+        assert row.startswith(" pys  +  ▾  ◉  ?  ")          # ? stays the last button
         click(t, row.index("◉"), 19)
         t.wait_for("nightly tests")
         assert "watch: read only" in t.text() and "an option" not in t.text()
