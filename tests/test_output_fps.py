@@ -8,22 +8,17 @@ import re
 import sys
 import threading
 import time
+from types import SimpleNamespace
 
 import pytest
 
 from harness import PYS, Session, Term
-from py_screen import config, settings
+from py_screen import brain, config, settings
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="the pty harness is POSIX-only")
 
 FRAME = b"\x1b[?2026h"
 SPIN = "import sys,time\nfor i in range(100000): sys.stdout.write(f'\\rspin {i} '); sys.stdout.flush(); time.sleep(.05)"
-# two halves of one redraw, 4 ms apart, five times a second
-HALVES = ("import sys,time\nfor i in range(100000):\n"
-          " sys.stdout.write(f'\\x1b[5;1Hleft{i:05}'); sys.stdout.flush(); time.sleep(.004)\n"
-          " sys.stdout.write(f'\\x1b[9;1Hright{i:05}'); sys.stdout.flush(); time.sleep(.196)")
-
-
 def start(tmp_path, tag: str, script: str | None, fps: int | None = None) -> tuple[Session, Term]:
     cfg = tmp_path / "config.py"
     cfg.write_text("WIDGETS = []\nSLOGAN = False\n" + (f"OUTPUT_FPS = {fps}\n" if fps else ""),
@@ -52,13 +47,95 @@ def frames(t: Term, seconds: float) -> int:
     return n[0]
 
 
-@pytest.mark.parametrize("fps, least, most", [(None, 6, 10), (60, 15, 65)])
-def test_a_busy_window_is_drawn_that_often(tmp_path, fps, least, most) -> None:
-    """3 seconds of 20 changes a second (fewer on a slow machine): 9 frames, or each change."""
-    sess, t = start(tmp_path, "fps", SPIN, fps)
+class Clock:
+    """The brain's frame planning on a clock of our own: no machine is too slow for it. It is
+    the loop too (call_soon, call_later), and render only notes when it drew and what the
+    programs had written by then."""
+
+    def __init__(self, monkeypatch, fps: int) -> None:
+        self.now, self.todo, self.n = 1000.0, [], 0
+        self.wrote, self.frames = 0, []           # what is on the screen model; (when, what)
+        monkeypatch.setattr(brain.time, "monotonic", lambda: self.now)
+        monkeypatch.setattr(brain.asyncio, "get_running_loop", lambda: self)
+        b = self.b = brain.Brain.__new__(brain.Brain)
+        b.render_handle, b.render_due, b.last_render = None, 0.0, 0.0
+        b.last_output = b.last_key = 0.0
+        b.cfg = SimpleNamespace(output_fps=fps)
+        b.render = self.render
+
+    def render(self) -> None:
+        self.b.render_handle, self.b.last_render = None, self.now
+        self.frames.append((self.now, self.wrote))
+
+    def call_later(self, wait: float, f):
+        self.n += 1
+        h = SimpleNamespace(at=self.now + wait, n=self.n, f=f)
+        h.cancel = lambda: self.todo.remove(h)
+        self.todo.append(h)
+        return h
+
+    def call_soon(self, f):
+        return self.call_later(0, f)
+
+    def until(self, t: float) -> None:
+        while due := [h for h in self.todo if h.at <= t]:
+            h = min(due, key=lambda h: (h.at, h.n))
+            self.todo.remove(h)
+            self.now = max(self.now, h.at)
+            h.f()
+        self.now = t
+
+    def output(self, t: float, what: int) -> None:
+        """A shown window's output is parsed at t."""
+        self.until(t)
+        self.wrote, self.b.last_output = what, t
+        self.b.schedule_output()
+
+
+@pytest.mark.parametrize("fps, frames", [(3, 9), (5, 15), (60, 60)])
+def test_a_busy_window_is_drawn_that_often(monkeypatch, fps, frames) -> None:
+    c = Clock(monkeypatch, fps)
+    for i in range(60):                           # 20 changes a second, 3 seconds
+        c.output(1000 + i * 0.05, i)
+    c.until(1004)
+    assert abs(len(c.frames) - frames) <= 1, len(c.frames)
+    assert c.frames[-1][1] == 59                  # the last change is drawn
+
+
+def test_no_frame_shows_half_of_a_redraw(monkeypatch) -> None:
+    c = Clock(monkeypatch, 3)
+    for i in range(50):                           # two halves 4 ms apart, 5 redraws a second
+        c.output(1000 + i * 0.2, 2 * i + 1)
+        c.output(1000 + i * 0.2 + 0.004, 2 * i + 2)
+    c.until(1011)
+    assert len(c.frames) > 20 and all(what % 2 == 0 for _, what in c.frames), c.frames
+
+
+def test_a_flood_is_drawn_too(monkeypatch) -> None:
+    """Output that never pauses: a frame waits OUTPUT_PAUSE_MAX for it, no longer."""
+    c = Clock(monkeypatch, 3)
+    for i in range(1000):
+        c.output(1000 + i * 0.002, i)
+    gaps = [b[0] - a[0] for a, b in zip(c.frames, c.frames[1:])]
+    assert len(gaps) >= 4 and max(gaps) < 1 / 3 + brain.OUTPUT_PAUSE_MAX + 0.02, gaps
+
+
+def test_a_key_breaks_the_wait(monkeypatch) -> None:
+    c = Clock(monkeypatch, 3)
+    c.output(1000.0, 1)
+    c.output(1000.1, 2)                           # planned for 1000.33
+    c.until(1000.12)
+    c.b.last_key = c.now
+    c.output(1000.13, 3)                          # the key's answer
+    c.until(1000.15)
+    assert c.frames[-1][1] == 3, c.frames
+
+
+def test_a_real_busy_window_is_calm(tmp_path) -> None:
+    """The same end to end: 20 changes a second reach the terminal as 3 frames a second."""
+    sess, t = start(tmp_path, "fps", SPIN)
     try:
-        n = frames(t, 3.0)
-        assert least <= n <= most, n
+        assert 1 <= frames(t, 3.0) <= 10
     finally:
         t.close()
         sess.kill()
@@ -108,23 +185,6 @@ def test_the_last_output_is_drawn(tmp_path) -> None:
         t.send(b"sleep 1.5; for i in 1 2 3 4 5 6 7 8 9; do echo n$i; sleep 0.03; done; echo THE-END\r")
         t.wait_until(lambda s: re.search(r"^THE-END", s, re.M) is not None, 6)
         assert "n1" in t.text() and "n9" in t.text()
-    finally:
-        t.close()
-        sess.kill()
-
-
-def test_no_frame_shows_half_of_a_redraw(tmp_path) -> None:
-    sess, t = start(tmp_path, "fpshalf", HALVES)
-    try:
-        seen: list[tuple[str, str]] = []
-
-        end = time.monotonic() + 5
-        while time.monotonic() < end:
-            seen.append(tuple(re.findall(r"(?:left|right)(\d{5})", t.text())))
-            time.sleep(0.02)
-        pairs = {p for p in seen if len(p) == 2}
-        half = [p for p in pairs if p[0] != p[1]]
-        assert len(pairs) >= 8 and len(half) <= len(pairs) // 8, (len(pairs), half)
     finally:
         t.close()
         sess.kill()
