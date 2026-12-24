@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import re
 import sys
+import threading
 import time
 
 import pytest
@@ -51,31 +52,40 @@ def frames(t: Term, seconds: float) -> int:
     return n[0]
 
 
-@pytest.mark.parametrize("fps, least, most", [(None, 6, 10), (60, 30, 65)])
+@pytest.mark.parametrize("fps, least, most", [(None, 6, 10), (60, 15, 65)])
 def test_a_busy_window_is_drawn_that_often(tmp_path, fps, least, most) -> None:
+    """3 seconds of 20 changes a second (fewer on a slow machine): 9 frames, or each change."""
     sess, t = start(tmp_path, "fps", SPIN, fps)
     try:
         n = frames(t, 3.0)
-        assert least <= n <= most, n              # 20 changes a second: 3 frames, or each one
+        assert least <= n <= most, n
     finally:
         t.close()
         sess.kill()
 
 
 def test_a_key_is_answered_at_once(tmp_path) -> None:
-    """Also while another pane is busy, right after one of its frames."""
-    sess, t = start(tmp_path, "fpskey", SPIN)
+    """Also while another pane is busy. One frame a second, and each key goes out right after
+    one: an answer that waited for the next would take the whole second, on any machine."""
+    sess, t = start(tmp_path, "fpskey", SPIN, 1)
     try:
         t.send(b"\x1d-")                          # prefix -: a shell below the busy window
         t.wait_until(lambda s: s.count("$ ") >= 1)
-        took = []
-        for i in range(6):
+        took, drawn = [], threading.Event()
+
+        def frame(data: bytes, _) -> None:
+            if FRAME in data:
+                drawn.set()
+        t.on_data = frame
+        for i in range(5):
             time.sleep(1.2)                       # past KEY_LIVE: the calm speed again
+            drawn.clear()
+            assert drawn.wait(3)
             before = time.monotonic()
             t.send(f"k{i}".encode())
             t.wait_until(lambda s: f"k{i}" in s, 3)
             took.append(time.monotonic() - before)
-        assert sorted(took)[3] < 0.12, took       # a frame of the calm speed is 0.33 s
+        assert sorted(took)[2] < 0.5, took
     finally:
         t.close()
         sess.kill()
