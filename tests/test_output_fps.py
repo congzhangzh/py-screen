@@ -81,6 +81,17 @@ def test_a_key_is_answered_at_once(tmp_path) -> None:
         sess.kill()
 
 
+def test_a_new_windows_tab_shows_at_once(tmp_path) -> None:
+    """It waits for no output: a window that prints nothing has its tab too."""
+    sess, t = start(tmp_path, "fpsnew", None)
+    try:
+        sess.pys("new", "sleep", "100")
+        t.wait_until(lambda s: " 1 sleep " in s.splitlines()[-1], 2)
+    finally:
+        t.close()
+        sess.kill()
+
+
 def test_the_last_output_is_drawn(tmp_path) -> None:
     sess, t = start(tmp_path, "fpslast", None)
     try:

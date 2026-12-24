@@ -537,6 +537,8 @@ class Brain:
             if v.layout.focus.wid is None and len(v.layout.panes()) == 1:
                 v.layout.focus.wid = w.wid
         self.shrink_all()
+        if self.clients:
+            self.schedule_render()                # its tab, before it prints anything
         self.changed()
         return w
 
