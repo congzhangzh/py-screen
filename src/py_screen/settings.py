@@ -33,6 +33,8 @@ ROWS: list[tuple[str, str, str, tuple]] = [
      (True, False)),
     ("FORWARD_NOTIFY", "forward_notify",
      "notifications and progress on to your terminal's tab", (True, False)),
+    ("OUTPUT_FPS", "output_fps",
+     "updates a second while you don't type (60: all)", (2, 3, 5, 10, 60)),
 ]
 KEYS = [r[0] for r in ROWS]
 
@@ -92,10 +94,9 @@ def nudge(key: str, value, d: int) -> object:
     values = next(r[3] for r in ROWS if r[0] == key)
     if isinstance(value, bool) or all(isinstance(v, bool) for v in values):
         return not value
-    lo, hi = min(values), max(values)
-    if (d > 0 and value >= hi) or (d < 0 and value <= lo):
-        return value                      # at an end (or a config's own 8): left as it is
-    return min(max(value + d, lo), hi)
+    if d > 0:                             # the next one offered: only those are kept
+        return min((v for v in values if v > value), default=value)
+    return max((v for v in values if v < value), default=value)
 
 
 def numeric(key: str) -> bool:

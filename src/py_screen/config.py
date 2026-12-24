@@ -33,6 +33,9 @@ Read by every brain start, so `pys reload` (C-a R) applies an edit. Example:
     FORWARD_NOTIFY = True                     # a window's notifications (OSC 9, 777) and its
                                               # progress (OSC 9;4) go on to your terminal
                                               # (Ghostty's tab dot and bar); False: pys only
+    OUTPUT_FPS = 3                            # how often a second what programs print by
+                                              # themselves is drawn; after a key or a click
+                                              # all is drawn at once. 60: always at once
     STATUS_LINES = 2                          # the window tabs wrap onto up to this many
                                               # status rows, only while one doesn't hold them
     ON_CHANGE = ["pys-sessions", "save", "--quiet"]   # run after windows change and
@@ -143,6 +146,7 @@ def clock(fmt: str = "%m-%d %H:%M") -> Clock:
     return Clock(every=1.0, fmt=fmt)
 
 
+OUTPUT_FPS = 3         # frames a second for what programs print by themselves (60: every one)
 STATUS_LINES = 2       # rows the status line may take when the window tabs don't fit in one
 SCROLLBACK = 5000      # rows a window keeps; a row costs ~36 bytes per cell it shows
 KILL_HOOK_TIMEOUT = 5.0   # seconds `pys kill` / prefix Q wait for ON_CHANGE before ending
@@ -157,6 +161,7 @@ class Config:
     mouse: bool = True
     scrollback: int = SCROLLBACK
     show_widgets: bool = True     # the status line's right side; prefix S toggles it
+    output_fps: int = OUTPUT_FPS
     status_lines: int = STATUS_LINES   # at most this many status rows, more only if needed
     buttons: bool = True          # + ▾ ? after " pys " (with the mouse on)
     slogan: bool = True           # the motto, dim, in the status line's blank space
@@ -272,6 +277,10 @@ def load_config() -> Config:
         cfg.scrollback = max(0, int(ns.get("SCROLLBACK", SCROLLBACK)))
     except (TypeError, ValueError):
         cfg.error = "config error: SCROLLBACK"
+    try:
+        cfg.output_fps = min(60, max(1, int(ns.get("OUTPUT_FPS", OUTPUT_FPS))))
+    except (TypeError, ValueError):
+        cfg.error = "config error: OUTPUT_FPS"
     try:
         cfg.status_lines = max(1, int(ns.get("STATUS_LINES", STATUS_LINES)))
     except (TypeError, ValueError):

@@ -366,7 +366,7 @@ a normal client gave it) back as soon as no guest shows it any more, shown or no
 Prefix `o`, or a click on ` pys `, opens the settings: the buttons (`BUTTONS`), the status
 rows the tabs may take (`STATUS_LINES`), the widgets (`SHOW_WIDGETS`), the mouse
 (`MOUSE`), the motto (`SLOGAN`), the product lines (`GROUPS`) and the caption line under a
-window (`CAPTIONS`) and what goes on to your terminal's tab (`FORWARD_NOTIFY`), each with its value and where it comes from (default, config.py, set here). A
+window (`CAPTIONS`) and what goes on to your terminal's tab (`FORWARD_NOTIFY`), and how often output is drawn while you don't type (`OUTPUT_FPS`), each with its value and where it comes from (default, config.py, set here). A
 click or Enter on a row changes it at once (the next value, round to the first); the status
 rows, 1 to 5, are a stepper, `− 2 +`: a click on `−` or `+`, `←` `→`, `-` `+` or a digit sets them
 (more than 5 in `config.py`, if you want). It keeps what you set in
@@ -425,6 +425,8 @@ WIDGETS = [cmd(["git", "-C", "{cwd}", "branch", "--show-current"], every=10), lo
 BIND = {"T": ("top", ["htop"])}   # C-a T opens a window running htop
 MOUSE = True                      # False: plain drags select text in the terminal
 SCROLLBACK = 5000                 # rows of history per window; 0 = none
+OUTPUT_FPS = 3                    # how often a second what programs print by themselves is
+                                  # drawn (after a key or a click: at once); 60 = always at once
 STATUS_LINES = 2                  # rows the window tabs may take; 1 = one row, as before
                                   # (the settings offer 1 to 5; any number works here)
 BUTTONS = True                    # + ▾ ? after " pys "; False gives their room to the tabs

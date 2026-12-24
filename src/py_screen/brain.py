@@ -19,6 +19,7 @@ import time
 import traceback
 import zlib
 from copy import deepcopy
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -30,6 +31,14 @@ from .copymode import Copy
 from .layout import Layout, Pane, Split
 
 FRAME = 1 / 60                   # render at most 60 times a second
+# What a program prints by itself (a busy agent's spinner) is drawn OUTPUT_FPS times a second,
+# not at each change: a terminal without a graphics card draws its whole window for a frame of
+# any size. What you do is drawn at once, and so is its answer:
+KEY_LIVE = 1.0                   # after a key or a click, output is drawn at FRAME speed
+# Such a frame stays on the screen for long, so it must not catch a program halfway through a
+# redraw: it waits until the shown windows have been silent for a moment.
+OUTPUT_PAUSE = 0.01              # this long without output in a shown window,
+OUTPUT_PAUSE_MAX = 0.05          # but no longer than this (a flood never pauses)
 CLIENT_HIGH_WATER = 1 << 20      # a client this far behind skips frames, then gets a full redraw
 # The screen model is lossless: every byte a window writes is parsed, in order,
 # hidden or shown, attached or not. Apps that draw by diff (Claude Code) write only
@@ -349,7 +358,9 @@ class Brain:
         self.pending: dict[str, asyncio.Future] = {}
         self.tag_n = 0
         self.render_handle: asyncio.TimerHandle | asyncio.Handle | None = None
+        self.render_due = 0.0                    # when render_handle runs
         self.last_render = 0.0
+        self.last_output = 0.0                   # when a shown window's output was last parsed
         self.status_dirty = True
         self.done = asyncio.Event()
         self.exit_code = 0
@@ -666,8 +677,10 @@ class Brain:
                 self.to_keeper(proto.pack_ctl({"op": "ack", "wid": wid, "n": n}))
         if parsed_hidden:
             self.status_dirty = True              # what its tab shows may have changed
+        if parsed_shown:
+            self.last_output = time.monotonic()
         if self.clients and (parsed_shown or parsed_hidden):
-            self.schedule_render()
+            self.schedule_output()
         if any(w.pending for w in self.wins.values()):
             self.schedule_parse()
 
@@ -1086,14 +1099,37 @@ class Brain:
 
     # ---- rendering ----------------------------------------------------------
     def schedule_render(self) -> None:
-        if self.render_handle is not None:
-            return
-        loop = asyncio.get_running_loop()
-        wait = FRAME - (time.monotonic() - self.last_render)
-        if wait <= 0:
-            self.render_handle = loop.call_soon(self.render)
+        """A frame as soon as FRAME allows."""
+        self.render_at(self.last_render + FRAME, self.render)
+
+    def schedule_output(self) -> None:
+        """A frame for what programs printed: OUTPUT_FPS a second, unless you just typed. The
+        first one after a quiet time waits only for the program to finish its redraw."""
+        now = time.monotonic()
+        every = 1 / self.cfg.output_fps
+        if every <= FRAME or now - self.last_key < KEY_LIVE:
+            self.schedule_render()
         else:
-            self.render_handle = loop.call_later(wait, self.render)
+            self.render_at(max(self.last_render + every, now + OUTPUT_PAUSE), self.render_output)
+
+    def render_at(self, due: float, draw: Callable[[], None]) -> None:
+        """One frame is planned at a time: the sooner one wins, and draws everything."""
+        if self.render_handle is not None:
+            if due >= self.render_due:
+                return
+            self.render_handle.cancel()
+        self.render_due = due
+        loop, wait = asyncio.get_running_loop(), due - time.monotonic()
+        self.render_handle = loop.call_soon(draw) if wait <= 0 else loop.call_later(wait, draw)
+
+    def render_output(self) -> None:
+        """The frame schedule_output planned, once the shown windows pause."""
+        now, due = time.monotonic(), self.render_due
+        if now - self.last_output < OUTPUT_PAUSE and now < due + OUTPUT_PAUSE_MAX:
+            self.render_handle = asyncio.get_running_loop().call_later(
+                OUTPUT_PAUSE, self.render_output)        # render_due stays: it is overdue
+        else:
+            self.render()
 
     # A view is the size of the terminal a frame is drawn for: (cols, rows). The layout
     # has the active client's size; another client's view crops it to its own terminal,
