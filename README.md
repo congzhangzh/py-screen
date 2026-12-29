@@ -156,6 +156,22 @@ Ghostty's tab dot and progress bar, a toast, Windows Terminal's taskbar progress
 agent in any pys window does; a terminal without them ignores both. `FORWARD_NOTIFY = False`
 keeps them in pys. `pys ls --json` gives each window's `progress`, `[state, percent]`.
 
+**A program can have your terminal speak**, where you allow it. It prints a voice message,
+`ESC ] 729 ; l=en:i=<id> ; <the text in base64> ESC \`, and the terminal at your end says the
+sentence, also over ssh. That terminal must know the message; most don't yet, and ignore it.
+pys speaks nothing itself: it takes the message out of the window's output and passes it on, from
+windows in the back too, to one terminal, the one you typed in last.
+
+- **Off until you allow it**, since any file or web page a window shows could hold such a
+  message: `pys voice allow` for the window it runs in (or `--wid 7`), `pys voice deny` to stop,
+  `pys voice` to see which it is. `VOICE = True` in the config allows every window you don't deny.
+- **The answer** (`r=1` or `a=?` in the message asks for one: was it accepted?) goes only to the
+  window that asked, and is not typed into an AI agent pys sees there; an agent beyond an `ssh`
+  it can't see. A window that isn't allowed hears `off`. `pys ls --json` has the last question and
+  its answer, as `voice`.
+- One message is at most 640 bytes (longer text goes in pieces, `m=1` on all but the last), 32 a
+  second per window. On Windows it is untested.
+
 Keys: the prefix is **`C-a`**, or **`C-]`** when you run `pys` inside GNU screen (`$STY`
 set), so the two don't fight. Override with `PREFIX` in the config or `PYS_PREFIX`.
 
@@ -428,6 +444,7 @@ MOUSE = True                      # False: plain drags select text in the termin
 SCROLLBACK = 5000                 # rows of history per window; 0 = none
 OUTPUT_FPS = 3                    # how often a second what programs print by themselves is
                                   # drawn (after a key or a click: at once); 60 = always at once
+VOICE = False                     # True: programs in any window may have your terminal speak
 UPDATE_CHECK = False              # True: ask PyPI once a day for a newer pys (⇡ says there is one)
 STATUS_LINES = 2                  # rows the window tabs may take; 1 = one row, as before
                                   # (the settings offer 1 to 5; any number works here)

@@ -154,7 +154,7 @@ def main() -> None:
                         description="Allow a window's voice messages, or deny them again: a "
                         "program in it can then have the terminal you attached from speak a "
                         "sentence, if that terminal can. Off in every window until you allow "
-                        "it. With neither, print which it is.")
+                        "it, or with VOICE = True in the config, on until you deny it. With neither, print which it is.")
     vo.add_argument("what", nargs="?", choices=("allow", "deny"))
     vo.add_argument("--wid", type=int, help="the window (default: the one this runs in)")
     c = sub.add_parser("capture", help="print a window's screen")

@@ -36,6 +36,9 @@ Read by every brain start, so `pys reload` (C-a R) applies an edit. Example:
     OUTPUT_FPS = 3                            # how often a second what programs print by
                                               # themselves is drawn; after a key or a click
                                               # all is drawn at once. 60: always at once
+    VOICE = False                             # True: every window may have your terminal speak
+                                              # (`pys voice deny` stops one); False: only
+                                              # those you allow (`pys voice allow`)
     UPDATE_CHECK = False                      # True: ask PyPI once a day for a newer pys; ⇡
                                               # in the status line says there is one
                                               # (`pys update` asks and installs, any time)
@@ -166,6 +169,7 @@ class Config:
     show_widgets: bool = True     # the status line's right side; prefix S toggles it
     output_fps: int = OUTPUT_FPS
     update_check: bool = False
+    voice: bool = False           # voice messages go on from every window not denied
     status_lines: int = STATUS_LINES   # at most this many status rows, more only if needed
     buttons: bool = True          # + ▾ ? after " pys " (with the mouse on)
     slogan: bool = True           # the motto, dim, in the status line's blank space
@@ -275,6 +279,7 @@ def load_config() -> Config:
     cfg.slogan = bool(ns.get("SLOGAN", True))
     cfg.groups = bool(ns.get("GROUPS", True))
     cfg.advanced = bool(ns.get("ADVANCED", False))
+    cfg.voice = ns.get("VOICE", False) is True   # only a plain True: any text shown could speak
     cfg.update_check = ns.get("UPDATE_CHECK", False) is True     # only a plain True: it asks the net
     cfg.captions = bool(ns.get("CAPTIONS", True))
     cfg.forward_notify = bool(ns.get("FORWARD_NOTIFY", True))

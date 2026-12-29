@@ -291,6 +291,8 @@ BIND = {
 # SLOGAN = True        # False: no motto, dim, in the status line's blank space
 # ADVANCED = False     # True: a ⊟ before the ?, which hides the group lines and brings them
 #                      # back (prefix g does it either way)
+# VOICE = False        # True: programs in every window may have your terminal speak (OSC 729), but
+#                        for those you deny (`pys voice deny`); False: only where you allow it
 # UPDATE_CHECK = False # True: ask PyPI once a day for a newer pys; a ⇡ before the ? says there
 #                      # is one, and a click on it asks (`pys update` does, at any time)
 # WATCH = {"jobs": ["my-jobs", "watch"]}   # prefix W: watch, read only, what a program runs

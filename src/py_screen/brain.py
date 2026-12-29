@@ -241,10 +241,10 @@ class Window:
     progress: tuple[int, int] | None = None      # its app's last OSC 9;4: (state, percent)
     born: float = 0.0            # when this brain spawned it (0: replayed, older)
     # Voice messages (voice.py): whether its programs' go on to your terminal (`pys voice
-    # allow`), those it sent and nobody took yet, its last question and what became of it, the
+    # allow` or `deny`; None: VOICE decides), those it sent and nobody took yet, its last question and what became of it, the
     # messages in pieces under way (id → the client they go to, or why not), and how many came
     # in this second.
-    voice_ok: bool = False
+    voice_ok: bool | None = None
     voice_filter: voice.Filter = field(default_factory=voice.Filter)
     voice_new: list[bytes] = field(default_factory=list)
     voice_ask: dict | None = None
@@ -801,7 +801,7 @@ class Brain:
         to = w.voice_open.pop(i, None)            # the rest of one goes where it began
         if to is None:
             to = self.typing if self.typing in self.clients else self.lead()
-        if not w.voice_ok or to is None:
+        if not self.voice_allowed(w) or to is None:
             to = "off"
         elif w.voice_rate[1] > voice.RATE:
             to = "full"
@@ -826,6 +826,9 @@ class Brain:
                 w.voice_ask = {"id": i, "state": None, "from": None, "at": time.time()}
         elif ask and w.voice_rate[1] <= voice.RATE:   # a flood gets no flood of answers
             self.voice_answer(w, i, to, typed, "pys")
+
+    def voice_allowed(self, w: Window) -> bool:
+        return self.cfg.voice if w.voice_ok is None else w.voice_ok
 
     def voice_in(self, c: Client, piece: bytes) -> None:
         """A voice message in c's input: its terminal's answer. It counts only for a question
@@ -1140,7 +1143,8 @@ class Brain:
                           if w.attn},
                  "reporters": {w.wid: w.reporter for w in self.wins.values() if w.reporter},
                  "groups": {w.wid: w.group for w in self.wins.values() if w.group},
-                 "voice": [w.wid for w in self.wins.values() if w.voice_ok],
+                 "voice": {w.wid: w.voice_ok for w in self.wins.values()
+                           if w.voice_ok is not None},
                  "statuses": {w.wid: {k: [s.state, s.id, s.owner, s.owner_start]
                                       for k, s in w.statuses.items()}
                               for w in self.wins.values() if w.statuses},
@@ -1192,9 +1196,9 @@ class Brain:
         for k, g in state.get("groups", {}).items():
             if int(k) in self.wins and isinstance(g, str):
                 self.wins[int(k)].group = g
-        for wid in state.get("voice", []):
-            if wid in self.wins:
-                self.wins[wid].voice_ok = True
+        for k, ok in state.get("voice", {}).items():
+            if int(k) in self.wins:
+                self.wins[int(k)].voice_ok = ok is True
         for k, (pid, start) in state.get("owners", {}).items():
             if int(k) in self.wins:                # owner_loop drops it if it's gone
                 self.wins[int(k)].owner, self.wins[int(k)].owner_start = pid, start
@@ -2960,7 +2964,7 @@ class Brain:
                                  "watching": ":".join(w.watching) if w.watching else None,
                                  "progress": list(w.progress) if w.progress else None,
                                  "status": {k: s.state for k, s in w.statuses.items()},
-                                 "voice": {"allowed": w.voice_ok, "ask": w.voice_ask},
+                                 "voice": {"allowed": self.voice_allowed(w), "ask": w.voice_ask},
                                  "size": [w.term.columns, w.term.lines]}
                                 for w in (self.wins[i] for i in self.order)],
                     "panes": [{"wid": p.wid, "x": p.x, "y": p.y, "w": p.w, "h": p.h,
@@ -3010,7 +3014,7 @@ class Brain:
             if "allow" in m:                      # absent: only read it
                 w.voice_ok = m["allow"] is True
                 self.save_state()
-            return {"ok": True, "wid": w.wid, "allowed": w.voice_ok}
+            return {"ok": True, "wid": w.wid, "allowed": self.voice_allowed(w)}
         if cmd == "status":
             w = self.wins.get(m.get("wid"))
             if w is None:

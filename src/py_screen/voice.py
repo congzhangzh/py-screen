@@ -6,7 +6,7 @@ pys speaks nothing. It takes every such message out of a window's bytes before t
 engine reads them, in every window: an agent's shell writes to the agent's own terminal, so a
 message can land in the middle of the agent's sequences, and what is left must be whole again.
 What the brain does with one is in brain.py ("voice messages"): it goes on to your terminal
-only from a window you allowed (`pys voice allow`). The terminal's answer (a=r) comes in as if
+only from a window you allowed (`pys voice allow`, or VOICE = True for all). The terminal's answer (a=r) comes in as if
 typed; the same Filter takes it out of every client's input, so it never reaches a window as
 keys, and the window that asked gets one put together again from two checked words.
 """

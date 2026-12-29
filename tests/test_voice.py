@@ -320,6 +320,38 @@ def test_a_reload_keeps_the_permission_and_repeats_nothing(pair):
 
 
 @posix
+def test_voice_true_allows_every_window_not_denied(tmp_path, monkeypatch):
+    from py_screen import config
+    cfg = tmp_path / "config.py"
+    monkeypatch.setenv("PYS_CONFIG", str(cfg))
+    for text, on in (("", False), ("VOICE = 1\n", False), ("VOICE = True\n", True)):
+        cfg.write_text(text, encoding="utf-8")
+        assert config.load_config().voice is on, text
+    sess = Session("voiceon")
+    sess.env["PYS_CONFIG"] = str(cfg)
+    t = Term(PYS + ["attach"], sess.env, 100, 30)
+    say = "printf '\\033]729;l=en:i=%s;\\007'\r"
+    try:
+        t.wait_for("$ ")
+        for _ in range(2):
+            sess.pys("new", "sh")
+        sess.pys("voice", "deny", "--wid", "2")
+        assert [sess.pys("voice", "--wid", w) for w in "12"] == ["allowed\n", "not allowed\n"]
+        sess.pys("send", "2", say % "no")
+        sess.pys("send", "1", say % "yes")
+        wait(lambda: out(t) == [b"\x1b]729;l=en:i=yes;\x07"], what=lambda: out(t))
+        pid = json.loads(sess.pys("ls", "--json"))["pid"]
+        sess.pys("reload")
+        wait(lambda: json.loads(sess.pys("ls", "--json", check=False) or '{"pid": 0}')["pid"]
+             not in (0, pid), what=lambda: "no new brain")
+        assert [info(sess, w)["allowed"] for w in (1, 2)] == [True, False]
+        assert len(out(t)) == 1
+    finally:
+        t.close()
+        sess.kill()
+
+
+@posix
 def test_a_long_message_in_pieces_and_a_flood(pair):
     pieces = [msg("l=en:i=p:r=1:m=1", "one "), msg("l=en:i=p:r=1", "two")]
     wid, got = pair.ask(b"".join(pieces))
