@@ -26,7 +26,7 @@ from pathlib import Path
 from wcwidth import wcswidth
 
 from . import config as cfgmod
-from . import about, mouse, platform, proto, settings, status, term, watch
+from . import about, mouse, platform, proto, settings, status, term, voice, watch
 from .copymode import Copy
 from .layout import Layout, Pane, Split
 
@@ -240,6 +240,16 @@ class Window:
     notes: list = field(default_factory=list)   # (title, body) its app sent, to pass on
     progress: tuple[int, int] | None = None      # its app's last OSC 9;4: (state, percent)
     born: float = 0.0            # when this brain spawned it (0: replayed, older)
+    # Voice messages (voice.py): whether its programs' go on to your terminal (`pys voice
+    # allow`), those it sent and nobody took yet, its last question and what became of it, the
+    # messages in pieces under way (id → the client they go to, or why not), and how many came
+    # in this second.
+    voice_ok: bool = False
+    voice_filter: voice.Filter = field(default_factory=voice.Filter)
+    voice_new: list[bytes] = field(default_factory=list)
+    voice_ask: dict | None = None
+    voice_open: dict = field(default_factory=dict)
+    voice_rate: tuple[int, int] = (0, 0)
 
     @classmethod
     def new(cls, wid: int, pid: int, cmd: list[str], cols: int, rows: int,
@@ -267,11 +277,12 @@ class Window:
         replayed = min(self.noack, len(data))
         self.noack -= replayed
         if replayed:                             # a copy in there was made long ago:
-            self.term.feed(data[:replayed])      # replaying it must not copy it again,
+            self.feed(data[:replayed])           # replaying it must not copy it again,
+            self.voice_new.clear()               # speak again,
             self.term.take_osc52()               # nor ring again (the state came back
             self.term.take_alert()               # with load_state), nor notify again;
             self.take_oscs(replayed=True)        # its progress is state: it comes back
-        self.term.feed(data[replayed:])
+        self.feed(data[replayed:])
         self.take_oscs()
         raw = self.term.take_osc52()
         if raw:
@@ -279,6 +290,12 @@ class Window:
         if self.term.take_alert():
             self.alert = True
         return len(data) - replayed
+
+    def feed(self, data: bytes) -> None:
+        """Voice messages come out first: they may sit inside the app's own sequences."""
+        data, found = self.voice_filter.feed(data)
+        self.voice_new += found
+        self.term.feed(data)
 
     def take_oscs(self, replayed: bool = False) -> None:
         """Its app's notifications (to pass on) and progress (OSC 9;4), from the term."""
@@ -342,6 +359,17 @@ class Client:
     late_until: float = 0.0       # when its status line says so
     note: str = ""                # one line for this client on its status line (a click failed)
     note_until: float = 0.0
+    voice_filter: voice.Filter = field(default_factory=voice.Filter)   # its input's
+    voice_at: float = -voice.EXPECT   # when a voice message last went to its terminal
+
+
+@dataclass
+class Ask:
+    """A voice message that went out and wants an answer."""
+    w: Window
+    c: Client
+    typed: bool                   # its program reads the answer (r=1); else pys only keeps it
+    at: float
 
 
 class Brain:
@@ -374,6 +402,8 @@ class Brain:
         self.parse_handle: asyncio.Handle | asyncio.TimerHandle | None = None
         self.last_key = 0.0                      # for KEY_GRACE
         self.typing: Client | None = None        # who typed last (a read-only window tells them)
+        self.voice_asks: dict[str, Ask] = {}     # by the message's id
+        self.voice_tasks: set[asyncio.Task] = set()
         self.guard: dict | None = None           # keys held after the focused window ended
         self.parse_next = 0                      # round robin start, so no window starves
         self.redraw: set[int] = set()            # windows whose pane is drawn whole next frame
@@ -702,6 +732,10 @@ class Brain:
             w.clip = None
         if w.notes:
             self.forward_notes(w)
+        if w.voice_new:
+            pieces, w.voice_new = w.voice_new, []
+            for piece in pieces:
+                self.voice_out(w, piece)
         if w.progress != was:
             for c in self.clients:
                 self.send_progress(c)
@@ -750,6 +784,85 @@ class Brain:
         c.progress = want
         osc = f"\x1b]9;4;{want[0]};{want[1]}\x07" if want[0] else "\x1b]9;4;0\x07"
         c.writer.write(proto.pack(proto.DATA, 0, osc.encode("ascii")))
+
+    # ---- voice messages (voice.py) ----------------------------------------------
+    def voice_out(self, w: Window, piece: bytes) -> None:
+        """w's program sent a voice message, or a piece of one: on to the terminal typed in
+        last, as it is, when w is allowed; only one, or two would speak. Shown or not doesn't
+        matter. Refused, its sender hears why, once, if it asked."""
+        m = voice.marks(piece)
+        second = int(time.monotonic())
+        w.voice_rate = (second, w.voice_rate[1] + 1 if w.voice_rate[0] == second else 1)
+        if m is None or m.get("a") == "r":        # an answer comes only from a terminal
+            return
+        i, more, now = voice.ident(m), m.get("m") == "1", time.monotonic()
+        typed = m.get("r") == "1"
+        ask = not more and (typed or m.get("a") == "?")
+        to = w.voice_open.pop(i, None)            # the rest of one goes where it began
+        if to is None:
+            to = self.typing if self.typing in self.clients else self.lead()
+        if not w.voice_ok or to is None:
+            to = "off"
+        elif w.voice_rate[1] > voice.RATE:
+            to = "full"
+        elif m["text"] == "bad":
+            to = "bad"
+        elif isinstance(to, Client) and (to not in self.clients or to.writer.is_closing()):
+            to = "off"
+        if ask and isinstance(to, Client):
+            self.voice_asks = {k: a for k, a in self.voice_asks.items()
+                               if now - a.at <= voice.ANSWER_WAIT}
+            if i in self.voice_asks:              # whose answer would it be?
+                to = "bad"
+        if more:                                  # one refused piece refuses the rest
+            while len(w.voice_open) >= voice.OPEN_MAX:
+                del w.voice_open[next(iter(w.voice_open))]
+            w.voice_open[i] = to
+        if isinstance(to, Client):
+            to.writer.write(proto.pack(proto.DATA, 0, piece))
+            to.voice_at = now
+            if ask:
+                self.voice_asks[i] = Ask(w, to, typed, now)
+                w.voice_ask = {"id": i, "state": None, "from": None, "at": time.time()}
+        elif ask and w.voice_rate[1] <= voice.RATE:   # a flood gets no flood of answers
+            self.voice_answer(w, i, to, typed, "pys")
+
+    def voice_in(self, c: Client, piece: bytes) -> None:
+        """A voice message in c's input: its terminal's answer. It counts only for a question
+        that went to c and is still open; anything else is dropped here."""
+        m = voice.marks(piece)
+        if m is None or m.get("a") != "r" or m.get("s") not in voice.STATES:
+            return
+        a = self.voice_asks.get(voice.ident(m))
+        if a is None or a.c is not c or time.monotonic() - a.at > voice.ANSWER_WAIT:
+            return
+        del self.voice_asks[voice.ident(m)]
+        self.voice_answer(a.w, voice.ident(m), m["s"], a.typed, "terminal")
+
+    def voice_answer(self, w: Window, i: str, state: str, typed: bool, by: str) -> None:
+        """What became of w's question, for `pys ls --json`; and to its program, if that reads
+        it, unless an agent runs there: in its input line it would be typed text."""
+        w.voice_ask = {"id": i, "state": state, "from": by, "at": time.time()}
+        if not typed:
+            return
+
+        async def give() -> None:
+            agent = await asyncio.to_thread(voice.agent_in, w.pid)   # reads every process
+            if not agent and self.wins.get(w.wid) is w:
+                self.to_window(w, voice.answer(i, state))
+        t = asyncio.get_running_loop().create_task(give())
+        self.voice_tasks.add(t)
+        t.add_done_callback(self.voice_tasks.discard)
+
+    def voice_keys(self, c: Client, data: bytes) -> bytes:
+        """c's input without the answers in it. An ESC that ends a read is the Escape key; it
+        waits (ESC_HOLD) for more only while an answer may be on its way."""
+        data, found = c.voice_filter.feed(data)
+        for piece in found:
+            self.voice_in(c, piece)
+        if not c.voice_filter.inside and time.monotonic() - c.voice_at > voice.EXPECT:
+            data += c.voice_filter.flush()
+        return data
 
     # ---- attention: a window whose app waits for you ---------------------------
     def attend(self, w: Window, level: str | None, why: str = "") -> bool:
@@ -1027,6 +1140,7 @@ class Brain:
                           if w.attn},
                  "reporters": {w.wid: w.reporter for w in self.wins.values() if w.reporter},
                  "groups": {w.wid: w.group for w in self.wins.values() if w.group},
+                 "voice": [w.wid for w in self.wins.values() if w.voice_ok],
                  "statuses": {w.wid: {k: [s.state, s.id, s.owner, s.owner_start]
                                       for k, s in w.statuses.items()}
                               for w in self.wins.values() if w.statuses},
@@ -1078,6 +1192,9 @@ class Brain:
         for k, g in state.get("groups", {}).items():
             if int(k) in self.wins and isinstance(g, str):
                 self.wins[int(k)].group = g
+        for wid in state.get("voice", []):
+            if wid in self.wins:
+                self.wins[wid].voice_ok = True
         for k, (pid, start) in state.get("owners", {}).items():
             if int(k) in self.wins:                # owner_loop drops it if it's gone
                 self.wins[int(k)].owner, self.wins[int(k)].owner_start = pid, start
@@ -2170,11 +2287,20 @@ class Brain:
             w = await self.spawn(cwd=hello.get("cwd"))
             c.view.layout.focus.wid = w.wid
         self.relayout()
+        reading: asyncio.Future | None = None
         try:
             while True:
-                kind, _, body = await proto.read_frame(r)
+                reading = asyncio.ensure_future(proto.read_frame(r))
+                f = c.voice_filter
+                if f.held or f.skipping:          # the rest of an answer, or it was a key
+                    await asyncio.wait({reading},
+                                       timeout=voice.UNFINISHED if f.inside else voice.ESC_HOLD)
+                    if not reading.done() and (late := f.flush()):
+                        await self.keys(c, late)
+                kind, _, body = await reading
                 if kind == proto.DATA:
-                    await self.keys(c, body)  # type: ignore[arg-type]
+                    if data := self.voice_keys(c, body):  # type: ignore[arg-type]
+                        await self.keys(c, data)
                 elif body.get("op") == "resize":  # type: ignore[union-attr]
                     c.cols, c.rows = body["cols"], body["rows"]  # type: ignore[index]
                     c.stale = True
@@ -2186,6 +2312,8 @@ class Brain:
         except (asyncio.IncompleteReadError, ConnectionError):
             pass
         finally:
+            if reading is not None:
+                reading.cancel()
             if c in self.clients:
                 self.clients.remove(c)
                 if not self.clients:              # the last one: its view stays for the next
@@ -2832,6 +2960,7 @@ class Brain:
                                  "watching": ":".join(w.watching) if w.watching else None,
                                  "progress": list(w.progress) if w.progress else None,
                                  "status": {k: s.state for k, s in w.statuses.items()},
+                                 "voice": {"allowed": w.voice_ok, "ask": w.voice_ask},
                                  "size": [w.term.columns, w.term.lines]}
                                 for w in (self.wins[i] for i in self.order)],
                     "panes": [{"wid": p.wid, "x": p.x, "y": p.y, "w": p.w, "h": p.h,
@@ -2874,6 +3003,14 @@ class Brain:
             return {"ok": True, "wid": w.wid, "group": w.group,
                     "groups": {g: [x.wid for x in self.wins.values() if x.group == g]
                                for g in self.groups()}}
+        if cmd == "voice":
+            w = self.wins.get(m.get("wid"))
+            if w is None:
+                return {"ok": False, "error": f"no window {m.get('wid')}"}
+            if "allow" in m:                      # absent: only read it
+                w.voice_ok = m["allow"] is True
+                self.save_state()
+            return {"ok": True, "wid": w.wid, "allowed": w.voice_ok}
         if cmd == "status":
             w = self.wins.get(m.get("wid"))
             if w is None:

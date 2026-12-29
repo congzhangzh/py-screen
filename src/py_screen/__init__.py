@@ -150,6 +150,13 @@ def main() -> None:
     sto.add_argument("--owner", type=int, metavar="PID", help="take it off when this process ends")
     sto.add_argument("--agent", action="store_true",
                      help="the owner is the Claude Code session this runs under, if there is one")
+    vo = sub.add_parser("voice", help="let a window's programs have your terminal speak",
+                        description="Allow a window's voice messages, or deny them again: a "
+                        "program in it can then have the terminal you attached from speak a "
+                        "sentence, if that terminal can. Off in every window until you allow "
+                        "it. With neither, print which it is.")
+    vo.add_argument("what", nargs="?", choices=("allow", "deny"))
+    vo.add_argument("--wid", type=int, help="the window (default: the one this runs in)")
     c = sub.add_parser("capture", help="print a window's screen")
     c.add_argument("wid", type=int, nargs="?")
     c.add_argument("--history", action="store_true", help="the scrollback first, then the screen")
@@ -265,7 +272,7 @@ def main() -> None:
             sys.exit("pys: group takes a name or --clear, not both")
         if a.cmd == "group" and a.list and a.wid is None and nested_in() is None:
             a.wid = rpc(cmd="ls")["current"]     # --list reads every group: any window does
-        if a.cmd in ("title", "attn", "group", "status"):
+        if a.cmd in ("title", "attn", "group", "status", "voice"):
             if a.wid is None:
                 if (here := nested_in()) is None:
                     sys.exit("pys: not inside a window of this session; pass --wid")
@@ -294,6 +301,8 @@ def main() -> None:
             "group": lambda: rpc(cmd="group", wid=a.wid,
                                  **({"group": None} if a.clear else
                                     {} if a.name is None else {"group": a.name})),
+            "voice": lambda: rpc(cmd="voice", wid=a.wid,
+                                 **({} if a.what is None else {"allow": a.what == "allow"})),
             "reload": lambda: rpc(cmd="reload"),
             "kill": lambda: rpc(cmd="kill"),
         }[a.cmd]()
@@ -315,6 +324,8 @@ def main() -> None:
                 print(f"{g}: {' '.join(map(str, wids))}")
         elif a.cmd == "group" and a.name is None and not a.clear:
             print(r["group"] or "")
+        elif a.cmd == "voice" and a.what is None:
+            print("allowed" if r["allowed"] else "not allowed")
         elif a.cmd == "status" and a.state is None and not a.clear:
             for k, v in r["status"].items():
                 if a.kind in (None, k):
